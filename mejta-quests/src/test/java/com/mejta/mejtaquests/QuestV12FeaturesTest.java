@@ -1,6 +1,7 @@
 package com.mejta.mejtaquests;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
 import com.google.gson.JsonElement;
@@ -33,6 +35,7 @@ import com.mejta.mejtacore.api.config.Setting;
 import com.mejta.mejtacore.api.notify.Notification;
 import com.mejta.mejtacore.api.notify.Severity;
 import com.mejta.mejtacore.api.storage.DataStore;
+import com.mejta.mejtacore.config.ConfigManager;
 import com.mejta.mejtaquests.data.PlayerQuestData;
 import com.mejta.mejtaquests.data.QuestCycle;
 import com.mejta.mejtaquests.data.QuestDefaults;
@@ -52,9 +55,12 @@ class QuestV12FeaturesTest {
 	@Test
 	void difficultyTierMapsBlankCrateToConfiguredCrateAndInfersOldConfigs() {
 		TestConfig config = new TestConfig(QuestSettings.SPEC);
-		config.set(QuestSettings.REWARD_EASY_CRATE, "explorer");
-		config.set(QuestSettings.REWARD_MEDIUM_CRATE, "heroic");
-		config.set(QuestSettings.REWARD_HARD_CRATE, "mythic");
+		assertEquals("common", config.get(QuestSettings.REWARD_EASY_CRATE));
+		assertEquals("adventurer", config.get(QuestSettings.REWARD_MEDIUM_CRATE));
+		assertEquals("explorer", config.get(QuestSettings.REWARD_HARD_CRATE));
+		assertEquals("explorer", config.get(QuestSettings.STREAK_DAY3_CRATE));
+		assertEquals("mythic", config.get(QuestSettings.STREAK_DAY7_CRATE));
+		assertEquals("mythic", config.get(QuestSettings.COMMUNITY_REWARD_CRATE));
 
 		QuestService service = new QuestService(
 				new QuestStore(new TestDataStore()),
@@ -76,12 +82,12 @@ class QuestV12FeaturesTest {
 				"q_custom", "Explicit Crate", "Desc", QuestCycle.DAILY, QuestType.MINING,
 				List.of("minecraft:stone"), 5, "minecraft:stone", "", "", "minecraft:emerald", 1, "seasonal", 1, QuestDifficulty.EASY);
 
-		assertEquals(Optional.of("explorer"), service.resolveCrateId(easy));
-		assertEquals("crates give Steve explorer 1", service.resolveRewardCommand(easy, "Steve", "u-1"));
-		assertEquals(Optional.of("heroic"), service.resolveCrateId(medium));
-		assertEquals("crates give Steve heroic 1", service.resolveRewardCommand(medium, "Steve", "u-1"));
-		assertEquals(Optional.of("mythic"), service.resolveCrateId(hard));
-		assertEquals("crates give Steve mythic 2", service.resolveRewardCommand(hard, "Steve", "u-1"));
+		assertEquals(Optional.of("common"), service.resolveCrateId(easy));
+		assertEquals("crates give Steve common 1", service.resolveRewardCommand(easy, "Steve", "u-1"));
+		assertEquals(Optional.of("adventurer"), service.resolveCrateId(medium));
+		assertEquals("crates give Steve adventurer 1", service.resolveRewardCommand(medium, "Steve", "u-1"));
+		assertEquals(Optional.of("explorer"), service.resolveCrateId(hard));
+		assertEquals("crates give Steve explorer 2", service.resolveRewardCommand(hard, "Steve", "u-1"));
 		assertEquals(Optional.of("seasonal"), service.resolveCrateId(explicit));
 		assertEquals("crates give Steve seasonal 1", service.resolveRewardCommand(explicit, "Steve", "u-1"));
 
@@ -96,8 +102,48 @@ class QuestV12FeaturesTest {
 
 		QuestDefinition parsed = QuestDefinition.fromJson(legacyJson).orElseThrow();
 		assertEquals(QuestDifficulty.HARD, parsed.difficulty());
-		assertEquals(Optional.of("mythic"), service.resolveCrateId(parsed));
+		assertEquals(Optional.of("explorer"), service.resolveCrateId(parsed));
 		assertEquals(parsed, QuestDefinition.fromJson(parsed.toJson()).orElseThrow());
+	}
+
+	@Test
+	void configMigratesV1TierCratesToV2DefaultsWhilePreservingCustomOverrides(@TempDir Path tempDir) throws IOException {
+		assertEquals(2, QuestSettings.SPEC.version());
+
+		Path defaultDir = tempDir.resolve("defaults");
+		Files.createDirectories(defaultDir);
+		JsonObject v1Defaults = new JsonObject();
+		v1Defaults.addProperty(ConfigSpec.VERSION_KEY, 1);
+		v1Defaults.addProperty("reward.easy_crate", "explorer");
+		v1Defaults.addProperty("reward.medium_crate", "heroic");
+		v1Defaults.addProperty("reward.hard_crate", "mythic");
+		v1Defaults.addProperty("streak.day3_crate", "explorer");
+		v1Defaults.addProperty("streak.day7_crate", "mythic");
+		v1Defaults.addProperty("community.reward_crate", "mythic");
+		Files.writeString(defaultDir.resolve(MejtaQuests.ID + ".json"), v1Defaults.toString());
+
+		ConfigHandle migratedDefaults = new ConfigManager(defaultDir).open(MejtaQuests.ID, QuestSettings.SPEC);
+		assertEquals("common", migratedDefaults.get(QuestSettings.REWARD_EASY_CRATE));
+		assertEquals("adventurer", migratedDefaults.get(QuestSettings.REWARD_MEDIUM_CRATE));
+		assertEquals("explorer", migratedDefaults.get(QuestSettings.REWARD_HARD_CRATE));
+		assertEquals("explorer", migratedDefaults.get(QuestSettings.STREAK_DAY3_CRATE));
+		assertEquals("mythic", migratedDefaults.get(QuestSettings.STREAK_DAY7_CRATE));
+		assertEquals("mythic", migratedDefaults.get(QuestSettings.COMMUNITY_REWARD_CRATE));
+		assertTrue(Files.readString(defaultDir.resolve(MejtaQuests.ID + ".json")).contains("\"config_version\": 2"));
+
+		Path customDir = tempDir.resolve("custom");
+		Files.createDirectories(customDir);
+		JsonObject v1Custom = new JsonObject();
+		v1Custom.addProperty(ConfigSpec.VERSION_KEY, 1);
+		v1Custom.addProperty("reward.easy_crate", "custom_easy");
+		v1Custom.addProperty("reward.medium_crate", "heroic");
+		v1Custom.addProperty("reward.hard_crate", "custom_hard");
+		Files.writeString(customDir.resolve(MejtaQuests.ID + ".json"), v1Custom.toString());
+
+		ConfigHandle migratedCustom = new ConfigManager(customDir).open(MejtaQuests.ID, QuestSettings.SPEC);
+		assertEquals("custom_easy", migratedCustom.get(QuestSettings.REWARD_EASY_CRATE));
+		assertEquals("adventurer", migratedCustom.get(QuestSettings.REWARD_MEDIUM_CRATE));
+		assertEquals("custom_hard", migratedCustom.get(QuestSettings.REWARD_HARD_CRATE));
 	}
 
 	@Test
@@ -396,8 +442,8 @@ class QuestV12FeaturesTest {
 				Clock.fixed(Instant.parse("2026-12-18T12:00:00Z"), ZoneOffset.UTC),
 				() -> true, () -> null, (id, p) -> 0, bridge, null);
 
-		assertEquals("1x Heroic Key + 150 Coins", service.formatRewardDisplay(medium));
-		assertEquals("1x Mythic Key", service.formatRewardDisplay(hard), "0 coin bonus must not show Coins");
+		assertEquals("1x Adventurer Key + 150 Coins", service.formatRewardDisplay(medium));
+		assertEquals("1x Explorer Key", service.formatRewardDisplay(hard), "0 coin bonus must not show Coins");
 
 		UUID playerId = UUID.randomUUID();
 		completeQuest(service, playerId, "Miner", medium);
@@ -407,7 +453,7 @@ class QuestV12FeaturesTest {
 
 		// When economy is unavailable, deposit returns false and label omits coins cleanly
 		ecoAvailable.set(false);
-		assertEquals("1x Heroic Key", service.formatRewardDisplay(medium));
+		assertEquals("1x Adventurer Key", service.formatRewardDisplay(medium));
 		assertFalse(service.depositCoinBonus(medium, playerId));
 		assertEquals(1, deposits.size());
 	}

@@ -30,6 +30,7 @@ import com.mejta.mejtacrates.KeyItems;
 import com.mejta.mejtacrates.MejtaCrates;
 import com.mejta.mejtacrates.data.Crate;
 import com.mejta.mejtacrates.data.CrateStore;
+import com.mejta.mejtacrates.data.DefaultCrates;
 import com.mejta.mejtacrates.data.PlayerKeys;
 import com.mejta.mejtacrates.data.Reward;
 import com.mejta.mejtacrates.util.ItemJson;
@@ -145,6 +146,18 @@ public class MejtaCratesGameTest {
 		helper.assertTrue(MejtaCoreAPI.bossBars().isActive(KeyAllScheduler.BOSS_BAR_ID), Component.literal("key-all boss bar active"));
 		helper.assertTrue(keyAll.cancelCountdown(), Component.literal("manual key-all cancelled"));
 		helper.assertTrue(!MejtaCoreAPI.bossBars().isActive(KeyAllScheduler.BOSS_BAR_ID), Component.literal("key-all boss bar removed"));
+
+		// Default tiered crates were seeded on server start and pass real-registry item encoding.
+		for (String defaultId : DefaultCrates.ids()) {
+			Crate seeded = store.crate(defaultId).orElseThrow(() -> new AssertionError("missing default crate " + defaultId));
+			helper.assertTrue(seeded.rewards().size() >= 20 && seeded.rewards().size() <= 30,
+					Component.literal(defaultId + " reward count in 20..30"));
+			helper.assertTrue(seeded.icon().flatMap(icon -> ItemJson.decode(server.registryAccess(), icon)).isPresent(),
+					Component.literal(defaultId + " icon decodes"));
+		}
+		helper.assertValueEqual(MejtaCrates.seedDefaultCrates(server, false), 0, Component.literal("non-forced seed skips existing"));
+		helper.assertValueEqual(MejtaCrates.seedDefaultCrates(server, true), DefaultCrates.ids().size(),
+				Component.literal("forced seed refreshes all 5 crates"));
 
 		store.delete(crate.id());
 		helper.succeed();

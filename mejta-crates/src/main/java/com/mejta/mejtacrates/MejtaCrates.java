@@ -1,7 +1,6 @@
 package com.mejta.mejtacrates;
 
 import java.util.List;
-import java.util.Optional;
 
 import org.slf4j.Logger;
 
@@ -12,11 +11,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 import com.mejta.mejtacore.api.AddonRegistrar;
 import com.mejta.mejtacore.api.MejtaAddon;
@@ -25,8 +21,7 @@ import com.mejta.mejtacore.api.addon.AddonDefinition;
 import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacrates.data.Crate;
 import com.mejta.mejtacrates.data.CrateStore;
-import com.mejta.mejtacrates.data.Reward;
-import com.mejta.mejtacrates.util.ItemJson;
+import com.mejta.mejtacrates.data.DefaultCrates;
 import com.mejta.mejtacrates.world.CrateHolograms;
 
 /**
@@ -75,7 +70,7 @@ public final class MejtaCrates implements MejtaAddon {
 									})));
 					CrateHooks.register();
 					ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-						createExample(server);
+						seedDefaultsOnStartup(server);
 						keyAllScheduler.start(server);
 						holograms.start(server);
 					});
@@ -90,34 +85,41 @@ public final class MejtaCrates implements MejtaAddon {
 				.build());
 	}
 
-	/** On the very first start, an example crate shows how crates look; delete it with /crates admin delete example. */
-	private static void createExample(MinecraftServer server) {
+	private static void seedDefaultsOnStartup(MinecraftServer server) {
 		CrateStore store = service.store();
-		if (!store.isEmpty() || store.raw().read("meta").map(m -> m.has("example_created")).orElse(false)) {
+		JsonObject meta = store.raw().read("meta").orElseGet(JsonObject::new);
+		if (meta.has("defaults_v2_created")) {
 			return;
 		}
-		HolderLookup.Provider registries = server.registryAccess();
-		Crate example = new Crate("example", "Example Crate", "GOLD", Optional.of(ItemJson.encode(registries, new ItemStack(Items.CHEST))),
-				Optional.empty(), List.of(
-						Reward.ofItem(40, ItemJson.encode(registries, new ItemStack(Items.IRON_INGOT, 16))),
-						Reward.ofItem(25, ItemJson.encode(registries, new ItemStack(Items.DIAMOND, 3))),
-						Reward.ofItem(15, ItemJson.encode(registries, new ItemStack(Items.GOLDEN_APPLE, 2))),
-						Reward.ofMoney(15, 100L * pow10(MejtaCoreAPI.economy().fractionDigits())),
-						Reward.ofItem(4, ItemJson.encode(registries, new ItemStack(Items.NETHERITE_INGOT))),
-						Reward.ofItem(1, ItemJson.encode(registries, new ItemStack(Items.ENCHANTED_GOLDEN_APPLE)))));
-		store.save(example);
-		JsonObject meta = new JsonObject();
-		meta.addProperty("example_created", true);
+		int seeded = seedDefaultCrates(server, false);
+		meta.addProperty("defaults_v2_created", true);
 		store.raw().write("meta", meta);
-		log.info("Created the example crate 'example' (see /crates admin info example)");
+		if (seeded > 0) {
+			log.info("Seeded {} default crate(s): {}", seeded, String.join(", ", DefaultCrates.ids()));
+		}
 	}
 
-	private static long pow10(int digits) {
-		long out = 1;
-		for (int i = 0; i < digits; i++) {
-			out *= 10;
+	/**
+	 * Seeds the 5 built-in tiered crates ({@code common}..{@code mythic}). When {@code force} is {@code false},
+	 * existing crates (including admin-edited ones) are left untouched; when {@code true}, all 5 are overwritten.
+	 *
+	 * @return number of crates written
+	 */
+	public static int seedDefaultCrates(MinecraftServer server, boolean force) {
+		CrateStore store = service.store();
+		List<Crate> defaults = DefaultCrates.buildAll(server.registryAccess(), MejtaCoreAPI.economy().fractionDigits());
+		int seeded = 0;
+		for (Crate crate : defaults) {
+			if (!force && store.crate(crate.id()).isPresent()) {
+				continue;
+			}
+			store.save(crate);
+			if (holograms != null) {
+				holograms.refreshCrate(crate.id());
+			}
+			seeded++;
 		}
-		return out;
+		return seeded;
 	}
 
 	public static ConfigHandle config() {

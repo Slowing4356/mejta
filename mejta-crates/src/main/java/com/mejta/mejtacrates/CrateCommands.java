@@ -37,8 +37,11 @@ import net.minecraft.world.item.ItemStack;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditActor;
+import com.mejta.mejtacore.api.audit.AuditEntry;
+import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtacrates.data.Crate;
 import com.mejta.mejtacrates.data.CrateStore;
+import com.mejta.mejtacrates.data.DefaultCrates;
 import com.mejta.mejtacrates.data.PlayerKeys;
 import com.mejta.mejtacrates.data.Reward;
 import com.mejta.mejtacrates.data.Roll;
@@ -274,6 +277,10 @@ public final class CrateCommands {
 					c.getSource().sendSuccess(() -> Component.literal("Reloaded " + n + " crate(s) and the crate blocks from disk."), true);
 					return n;
 				}))
+				.then(Commands.literal("seed")
+						.executes(c -> seed(c.getSource(), false))
+						.then(Commands.literal("force")
+								.executes(c -> seed(c.getSource(), true))))
 				.then(Commands.literal("create")
 						.then(Commands.argument("id", StringArgumentType.word())
 								.executes(c -> create(c, ""))
@@ -507,6 +514,24 @@ public final class CrateCommands {
 		}
 		source.sendFailure(Component.literal("No active key-all countdown to cancel."));
 		return 0;
+	}
+
+	private static int seed(CommandSourceStack source, boolean force) {
+		int seeded = MejtaCrates.seedDefaultCrates(source.getServer(), force);
+		MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCrates.ID, "crate.seed")
+				.actor(MejtaCoreAPI.actor(source))
+				.outcome(AuditOutcome.SUCCESS)
+				.detail("force", force)
+				.detail("seeded", seeded)
+				.build());
+		if (seeded == 0) {
+			source.sendSuccess(() -> Component.literal("All " + DefaultCrates.ids().size()
+					+ " default crates already exist. Use /crates admin seed force to overwrite them."), false);
+		} else {
+			source.sendSuccess(() -> Component.literal((force ? "Overwrote/seeded " : "Seeded ") + seeded
+					+ " default crate(s): " + String.join(", ", DefaultCrates.ids()) + "."), true);
+		}
+		return seeded;
 	}
 
 	private static int create(CommandContext<CommandSourceStack> c, String name) {

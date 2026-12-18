@@ -45,7 +45,7 @@ public final class CrateSettings {
 			.describedAs("Minutes between automatic scheduled key-all events");
 	public static final Setting<Integer> KEYALL_COUNTDOWN_MINUTES = Setting.integer("keyall.countdown_minutes", 5, 0, 60)
 			.describedAs("Minutes of countdown broadcasts before a scheduled key-all triggers (0 = no countdown)");
-	public static final Setting<String> KEYALL_CRATE = Setting.string("keyall.crate", "example")
+	public static final Setting<String> KEYALL_CRATE = Setting.string("keyall.crate", "explorer")
 			.describedAs("Crate ID granted during scheduled key-all events");
 	public static final Setting<Integer> KEYALL_AMOUNT = Setting.integer("keyall.amount", 1, 1, 64)
 			.describedAs("Number of keys granted to each online player during a scheduled key-all");
@@ -87,9 +87,9 @@ public final class CrateSettings {
 	/** Default {@code claims} JSON array for fresh installs and v1->v2 upgrades. */
 	public static JsonElement defaultClaimsJson() {
 		JsonArray array = new JsonArray();
-		array.add(new ClaimTier("basic", "basic", null, "example", 1, 168, null).toJson());
-		array.add(new ClaimTier("plus", "plus", null, "example", 2, 168, null).toJson());
-		array.add(new ClaimTier("nitro", "nitro", null, "example", 3, 168, null).toJson());
+		array.add(new ClaimTier("basic", "basic", null, "explorer", 1, 168, null).toJson());
+		array.add(new ClaimTier("plus", "plus", null, "heroic", 2, 168, null).toJson());
+		array.add(new ClaimTier("nitro", "nitro", null, "mythic", 3, 168, null).toJson());
 		return array;
 	}
 

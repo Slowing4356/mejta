@@ -28,13 +28,13 @@ public final class QuestSettings {
 
 	// ---- Difficulty tier crates & coin bonuses ----
 
-	public static final Setting<String> REWARD_EASY_CRATE = Setting.string("reward.easy_crate", "explorer")
+	public static final Setting<String> REWARD_EASY_CRATE = Setting.string("reward.easy_crate", "common")
 			.describedAs("Default MejtaCrates crate ID awarded for EASY quests when reward_crate is blank");
 
-	public static final Setting<String> REWARD_MEDIUM_CRATE = Setting.string("reward.medium_crate", "heroic")
+	public static final Setting<String> REWARD_MEDIUM_CRATE = Setting.string("reward.medium_crate", "adventurer")
 			.describedAs("Default MejtaCrates crate ID awarded for MEDIUM quests when reward_crate is blank");
 
-	public static final Setting<String> REWARD_HARD_CRATE = Setting.string("reward.hard_crate", "mythic")
+	public static final Setting<String> REWARD_HARD_CRATE = Setting.string("reward.hard_crate", "explorer")
 			.describedAs("Default MejtaCrates crate ID awarded for HARD quests when reward_crate is blank");
 
 	public static final Setting<Integer> REWARD_COIN_BONUS_EASY = Setting.integer("reward.coin_bonus_easy", 50, 0, 1_000_000)
@@ -68,7 +68,7 @@ public final class QuestSettings {
 	public static final Setting<String> COMMUNITY_REWARD_CRATE = Setting.string("community.reward_crate", "mythic")
 			.describedAs("Crate ID substituted into {crate} for the weekly Community Goal reward");
 
-	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
+	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
 			.add(
 					ENABLED, DAILY_COUNT, WEEKLY_COUNT, NOTIFY_COMPLETION, AUDIT_CLAIMS,
 					REWARD_EASY_CRATE, REWARD_MEDIUM_CRATE, REWARD_HARD_CRATE,
@@ -76,6 +76,17 @@ public final class QuestSettings {
 					STREAK_DAY3_CRATE, STREAK_DAY7_CRATE,
 					COMMUNITY_ENABLED, COMMUNITY_BOSSBAR, COMMUNITY_REWARD_COMMAND, COMMUNITY_REWARD_CRATE)
 			.rawSection(QUESTS_SECTION, QuestDefaults::defaultPoolJson)
+			.migration(1, data -> {
+				if (data.get("reward.easy_crate").filter("explorer"::equals).isPresent()) {
+					data.set("reward.easy_crate", "common");
+				}
+				if (data.get("reward.medium_crate").filter("heroic"::equals).isPresent()) {
+					data.set("reward.medium_crate", "adventurer");
+				}
+				if (data.get("reward.hard_crate").filter("mythic"::equals).isPresent()) {
+					data.set("reward.hard_crate", "explorer");
+				}
+			})
 			.build();
 
 	private QuestSettings() {

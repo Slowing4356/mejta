@@ -296,9 +296,9 @@ public final class QuestService {
 			case HARD -> config.get(QuestSettings.REWARD_HARD_CRATE);
 		};
 		String fallback = switch (difficulty) {
-			case EASY -> "explorer";
-			case MEDIUM -> "heroic";
-			case HARD -> "mythic";
+			case EASY -> "common";
+			case MEDIUM -> "adventurer";
+			case HARD -> "explorer";
 		};
 		return raw == null || raw.isBlank() ? fallback : raw.trim().toLowerCase(Locale.ROOT);
 	}
