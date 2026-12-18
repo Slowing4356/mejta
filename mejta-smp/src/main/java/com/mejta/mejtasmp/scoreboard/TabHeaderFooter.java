@@ -18,7 +18,7 @@ import com.mejta.mejtasmp.SmpSettings;
 /**
  * Optional player list (Tab) header and footer rendered with MejtaCore's {@link TextFormatter}
  * and per-player placeholders ({@code {online}}, {@code {max}}, {@code {tps}}, {@code {ping}},
- * {@code {rank}}, {@code {player}}, {@code {tip}}).
+ * {@code {rank}}, {@code {player}}, {@code {balance}}, {@code {tip}}).
  */
 public final class TabHeaderFooter {
 	private static volatile boolean lastEnabled = false;
@@ -102,8 +102,10 @@ public final class TabHeaderFooter {
 		int ping = Math.max(0, player.connection.latency());
 		String rank = rankText(MejtaCoreAPI.ranks().rank(player.getUUID()));
 		String name = player.getGameProfile().name();
-		Component header = render(headerTemplate, online, max, tps, ping, rank, name, tip);
-		Component footer = render(footerTemplate, online, max, tps, ping, rank, name, tip);
+		String rawBalance = MejtaCoreAPI.playerBalance(player);
+		String balance = rawBalance != null && !rawBalance.isEmpty() ? rawBalance : "0";
+		Component header = render(headerTemplate, online, max, tps, ping, rank, name, tip, balance);
+		Component footer = render(footerTemplate, online, max, tps, ping, rank, name, tip, balance);
 		player.connection.send(new ClientboundTabListPacket(header, footer));
 	}
 
@@ -197,9 +199,19 @@ public final class TabHeaderFooter {
 	 */
 	public static Component render(String template, int online, int max, String tps, int ping,
 			String rank, String playerName, String tip) {
+		return render(template, online, max, tps, ping, rank, playerName, tip, "");
+	}
+
+	/**
+	 * Expands literal {@code \n} line breaks and placeholders including {@code {tip}} and {@code {balance}},
+	 * then formats with {@link TextFormatter#format(String)}.
+	 */
+	public static Component render(String template, int online, int max, String tps, int ping,
+			String rank, String playerName, String tip, String balance) {
 		if (template == null || template.isEmpty()) {
 			return Component.empty();
 		}
+		String resolvedBalance = balance == null || balance.isEmpty() ? "0" : balance;
 		String expanded = template
 				.replace("\\n", "\n")
 				.replace("{online}", Integer.toString(Math.max(0, online)))
@@ -208,6 +220,7 @@ public final class TabHeaderFooter {
 				.replace("{ping}", Integer.toString(Math.max(0, ping)))
 				.replace("{rank}", rank == null ? "" : rank)
 				.replace("{player}", playerName == null ? "" : playerName)
+				.replace("{balance}", resolvedBalance)
 				.replace("{tip}", tip == null ? "" : tip);
 		return TextFormatter.format(expanded);
 	}

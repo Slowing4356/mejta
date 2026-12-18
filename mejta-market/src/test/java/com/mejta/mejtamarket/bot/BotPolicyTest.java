@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.random.RandomGenerator;
 
 import org.junit.jupiter.api.Test;
@@ -81,10 +82,45 @@ class BotPolicyTest {
 	}
 
 	@Test
+	void hotDemandBonusNeverCausesArbitrage() {
+		for (long ref = 1; ref < 5_000; ref += 7) {
+			for (double buy : new double[] {0.10, 0.75, 0.95}) {
+				for (double sell : new double[] {1.05, 1.15, 5.0}) {
+					long base = BotPolicy.buyPrice(ref, buy);
+					long hot = BotPolicy.hotBuyPrice(ref, buy, sell);
+					long sellPrice = BotPolicy.sellPrice(ref, buy, sell);
+					assertTrue(hot >= base, ref + " " + buy + " " + sell);
+					assertTrue(hot < sellPrice, ref + " " + buy + " " + sell);
+				}
+			}
+		}
+		assertEquals(8_625, BotPolicy.hotBuyPrice(10_000, 0.75, 1.15));
+		assertEquals(104, BotPolicy.hotBuyPrice(100, 0.95, 1.05));
+		assertEquals(0, BotPolicy.hotBuyPrice(1, 0.75, 1.15));
+	}
+
+	@Test
+	void hotItemsAreDeterministicPerDayAndRotate() {
+		List<String> pool = List.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j");
+		long day0 = 1_700_000_000_000L;
+		List<String> first = BotPolicy.hotItems(pool, day0, 4);
+		assertEquals(4, first.size());
+		assertEquals(first, BotPolicy.hotItems(pool, day0 + 3_600_000L, 4));
+		List<String> nextDay = BotPolicy.hotItems(pool, day0 + 86_400_000L, 4);
+		assertEquals(4, nextDay.size());
+		assertFalse(first.equals(nextDay));
+		assertTrue(BotPolicy.hotItems(pool, day0, 0).isEmpty());
+	}
+
+	@Test
 	void choosesOnlyPossibleActions() {
 		RandomGenerator r = RandomGenerator.of("L64X128MixRandom");
 		for (int i = 0; i < 200; i++) {
 			assertEquals(BotPolicy.Action.PLACE_ORDER, BotPolicy.choose(r, false, false, false, true));
+		}
+		for (int i = 0; i < 500; i++) {
+			BotPolicy.Action action = BotPolicy.choose(r, true, true, false, true);
+			assertTrue(action != null && action != BotPolicy.Action.LIST_ITEMS, "unexpected action " + action);
 		}
 		assertEquals(null, BotPolicy.choose(r, false, false, false, false));
 	}

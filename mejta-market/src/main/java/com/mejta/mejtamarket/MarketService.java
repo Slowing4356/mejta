@@ -1,6 +1,7 @@
 package com.mejta.mejtamarket;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -194,6 +195,32 @@ public final class MarketService {
 		return prices.reference(itemId, System.currentTimeMillis(), priceList.price(itemId, eco().fractionDigits()), priceParams());
 	}
 
+	/** Daily rotating Hot Demand items whose bot buy orders pay +15% bonus. */
+	public List<String> hotItems(long now) {
+		return BotPolicy.hotItems(priceList.items(), now, config.get(MarketSettings.BOT_HOT_ITEMS_COUNT));
+	}
+
+	/** Whether {@code itemId} is in today's Hot Demand rotation. */
+	public boolean isHotItem(String itemId, long now) {
+		return hotItems(now).contains(itemId);
+	}
+
+	/** Whether {@code order} is a bot buy order for one of today's Hot Demand items. */
+	public boolean isHotOrder(BuyOrder order, long now) {
+		if (order == null || !order.owner().equals(PriceBook.BOT) || !isHotItem(order.itemId(), now)) {
+			return false;
+		}
+		OptionalLong ref = reference(order.itemId());
+		if (ref.isEmpty()) {
+			return true;
+		}
+		double buyFactor = config.get(MarketSettings.BOT_BUY_FACTOR);
+		double sellFactor = config.get(MarketSettings.BOT_SELL_FACTOR);
+		long base = BotPolicy.buyPrice(ref.getAsLong(), buyFactor);
+		long hot = BotPolicy.hotBuyPrice(ref.getAsLong(), buyFactor, sellFactor);
+		return hot == base || order.unitPrice() > base;
+	}
+
 	/** Whether {@code player} has opted in to allow the market bot to buy their listings and deliver into their buy orders. */
 	public boolean allowBotTrades(UUID player) {
 		return store.allowBotTrades(player, config.get(MarketSettings.BOT_OPT_IN_DEFAULT));
@@ -351,7 +378,31 @@ public final class MarketService {
 		trade("list", player.getUUID(), name(player), listed, price, Map.of("fee", fee));
 		player.sendSystemMessage(Msg.success("Listed " + n + " x " + listed.itemName() + " for " + money(price)
 				+ (fee > 0 ? " (fee " + money(fee) + ")" : "") + ". It stays on sale for " + config.get(MarketSettings.LISTING_HOURS) + " hours."));
+		matchingOrderHint(listed).ifPresent(order -> player.sendSystemMessage(Msg.highlight("Tip: ")
+				.append(Msg.info(order.ownerName() + " has an open buy order paying " + money(order.unitPrice()) + " each ("
+						+ order.remaining() + " wanted). "))
+				.append(Msg.button("Fill Order", "/orders", ChatFormatting.GREEN))));
 		return Optional.of(listed);
+	}
+
+	/**
+	 * Finds the best open buy order for the same plain item paying at least 90% of {@code listed}'s
+	 * asking price per unit, excluding the seller's own orders.
+	 */
+	public Optional<BuyOrder> matchingOrderHint(Lot listed) {
+		if (listed == null || listed.state() != Lot.State.LISTED || !config.get(MarketSettings.ORDERS_ENABLED)
+				|| !isPlainLot(listed)) {
+			return Optional.empty();
+		}
+		long now = System.currentTimeMillis();
+		BigInteger minTotal = BigInteger.valueOf(listed.price()).multiply(BigInteger.valueOf(9));
+		BigInteger countTen = BigInteger.valueOf(listed.count()).multiply(BigInteger.TEN);
+		return store.openOrders().stream()
+				.filter(o -> !o.expired(now) && o.remaining() > 0
+						&& !o.owner().equals(listed.seller())
+						&& o.itemId().equals(listed.itemId())
+						&& BigInteger.valueOf(o.unitPrice()).multiply(countTen).compareTo(minTotal) >= 0)
+				.findFirst();
 	}
 
 	private Lot activateListing(Lot pending) {
@@ -742,6 +793,12 @@ public final class MarketService {
 		orderLog("bot_order", PriceBook.BOT, botName(), order, total, Map.of());
 		saveState();
 		return Optional.of(order);
+	}
+
+	/** Closes one of the bot's own open buy orders and refunds its remaining escrow to the bot ledger. */
+	public boolean botCancelOrder(BuyOrder order, String why) {
+		return order != null && order.owner().equals(PriceBook.BOT) && order.state() == BuyOrder.State.OPEN
+				&& closeOrder(order, why);
 	}
 
 	/** The owner (or staff) cancels an order; the unspent money goes back. */

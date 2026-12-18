@@ -15,6 +15,9 @@ import com.mejta.mejtacore.ranks.Ranks;
 class FeesTest {
 	@Test
 	void percentagesRoundHalfUpAndNeverExceedTheAmount() {
+		assertEquals(25, Fees.percentOf(5000, 0.5));
+		assertEquals(150, Fees.percentOf(5000, 3.0));
+		assertEquals(4850, Fees.proceeds(5000, 3.0));
 		assertEquals(250, Fees.percentOf(5000, 5.0));
 		assertEquals(1, Fees.percentOf(10, 5.0));
 		assertEquals(0, Fees.percentOf(9, 5.0));
@@ -26,27 +29,27 @@ class FeesTest {
 	@Test
 	void rankFeeScalingPicksLowestAllowedRate() {
 		Rank free = new Rank("free", "Free", "", "#AAAAAA", 0, null, List.of(
-				"mejtamarket.fees.sales_tax.5.0", "mejtamarket.fees.listing.1.0"));
-		Rank plus = new Rank("plus", "Plus", "", "#55FFFF", 20, "free", List.of(
 				"mejtamarket.fees.sales_tax.3.0", "mejtamarket.fees.listing.0.5"));
+		Rank plus = new Rank("plus", "Plus", "", "#55FFFF", 20, "free", List.of(
+				"mejtamarket.fees.sales_tax.2.0", "mejtamarket.fees.listing.0.25"));
 		Rank nitro = new Rank("nitro", "Nitro", "", "#FF73FA", 30, "plus", List.of(
 				"mejtamarket.fees.sales_tax.1.0", "mejtamarket.fees.sales_tax.0.0", "mejtamarket.fees.listing.0.0"));
 		Ranks.get().loadRanks(List.of(free, plus, nitro), "free");
 
-		// Default (free) rank -> 5.0% tax, 1.0% listing fee
+		// Default (free) rank -> 3.0% tax, 0.5% listing fee
 		UUID unknown = UUID.randomUUID();
-		assertEquals(5.0, Fees.salesTaxPercent(unknown, 5.0));
-		assertEquals(1.0, Fees.listingFeePercent(unknown, 1.0));
+		assertEquals(3.0, Fees.salesTaxPercent(unknown, 3.0));
+		assertEquals(0.5, Fees.listingFeePercent(unknown, 0.5));
 		assertEquals(0.0, Fees.clampPercent(-5.0, 0.0, 50.0));
 		assertEquals(50.0, Fees.clampPercent(80.0, 0.0, 50.0));
 
 		// Check inheritance resolution directly via Ranks.get()
-		assertEquals(3.0, com.mejta.mejtacore.permissions.Permissions.resolveDouble(
-				Ranks.get().inheritanceChain(plus), Fees.SALES_TAX_NODE, false).orElse(5.0));
-		assertEquals(0.5, com.mejta.mejtacore.permissions.Permissions.resolveDouble(
-				Ranks.get().inheritanceChain(plus), Fees.LISTING_FEE_NODE, false).orElse(1.0));
+		assertEquals(2.0, com.mejta.mejtacore.permissions.Permissions.resolveDouble(
+				Ranks.get().inheritanceChain(plus), Fees.SALES_TAX_NODE, false).orElse(3.0));
+		assertEquals(0.25, com.mejta.mejtacore.permissions.Permissions.resolveDouble(
+				Ranks.get().inheritanceChain(plus), Fees.LISTING_FEE_NODE, false).orElse(0.5));
 		assertEquals(0.0, com.mejta.mejtacore.permissions.Permissions.resolveDouble(
-				Ranks.get().inheritanceChain(nitro), Fees.SALES_TAX_NODE, false).orElse(5.0));
+				Ranks.get().inheritanceChain(nitro), Fees.SALES_TAX_NODE, false).orElse(3.0));
 	}
 
 	@Test

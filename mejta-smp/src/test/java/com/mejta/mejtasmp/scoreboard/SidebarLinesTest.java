@@ -1,5 +1,7 @@
 package com.mejta.mejtasmp.scoreboard;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -20,6 +22,19 @@ class SidebarLinesTest {
 		for (String part : List.of("Kills: \u00a7f7", "Deaths: \u00a7f2", "3.50", "best 5", "1h 30m", "Online: \u00a7f4")) {
 			assertTrue(all.contains(part), part + " in " + all);
 		}
+		assertFalse(all.contains("Balance:"), "no balance line when formattedBalance is omitted");
+	}
+
+	@Test
+	void myStatsShowFormattedBalanceBeforeKills() {
+		List<String> lines = SidebarLines.of(SidebarView.MY_STATS, ME, List.of(), 4, "$1,250.50");
+		assertEquals("\u00a77Balance: \u00a7a$1,250.50", lines.get(0));
+		assertEquals("\u00a77Kills: \u00a7f7", lines.get(1));
+
+		assertFalse(String.join("\n", SidebarLines.of(SidebarView.MY_STATS, ME, List.of(), 4, "")).contains("Balance:"));
+		assertFalse(String.join("\n", SidebarLines.of(SidebarView.MY_STATS, ME, List.of(), 4, "   ")).contains("Balance:"));
+		assertFalse(String.join("\n", SidebarLines.of(SidebarView.MY_STATS, ME, List.of(), 4, null)).contains("Balance:"));
+		assertFalse(String.join("\n", SidebarLines.of(SidebarView.TOP_KILLS, ME, List.of(), 4, "$1,250.50")).contains("Balance:"));
 	}
 
 	@Test

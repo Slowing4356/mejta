@@ -463,7 +463,7 @@ public final class MarketMenus {
 		ServerMenu.Builder menu = ServerMenu.builder(Component.literal("Buy orders" + (pages > 1 ? " (" + (v.orderPage + 1) + "/" + pages + ")" : "")), 6);
 		for (int i = 0; i < PER_PAGE && v.orderPage * PER_PAGE + i < orders.size(); i++) {
 			BuyOrder order = orders.get(v.orderPage * PER_PAGE + i);
-			menu.button(i, () -> orderIcon(player, order, staff), click -> orderClicked(click, order, staff));
+			menu.button(i, () -> orderIcon(player, order, staff, now), click -> orderClicked(click, order, staff));
 		}
 		backButton(menu);
 		if (v.orderPage < pages - 1) {
@@ -550,12 +550,15 @@ public final class MarketMenus {
 		return MenuIcons.of(icon, Component.literal(displayName).withStyle(ChatFormatting.WHITE), lore);
 	}
 
-	private ItemStack orderIcon(ServerPlayer viewer, BuyOrder order, boolean staff) {
+	private ItemStack orderIcon(ServerPlayer viewer, BuyOrder order, boolean staff, long now) {
 		boolean own = order.owner().equals(viewer.getUUID());
 		boolean bot = order.owner().equals(PriceBook.BOT);
 		int have = MarketItems.countPlain(viewer.getInventory(), order.itemId());
 		List<Component> lore = new ArrayList<>();
 		lore.add(Component.literal("Pays " + money(order.unitPrice()) + " each").withStyle(ChatFormatting.GOLD));
+		if (bot && market.isHotOrder(order, now)) {
+			lore.add(Component.literal("★ Hot Demand (+15%)").withStyle(ChatFormatting.GOLD));
+		}
 		lore.add(MenuIcons.line("Wants " + order.remaining() + " more (of " + order.amount() + ")"));
 		OptionalLong ref = market.reference(order.itemId());
 		if (ref.isPresent()) {

@@ -82,4 +82,20 @@ class TabHeaderFooterTest {
 		Component header = TabHeaderFooter.render("Header &e{tip}", 1, 10, "20.0", 5, "Free", "Alex", "Tip two");
 		assertEquals("Header Tip two", header.getString());
 	}
+
+	@Test
+	void rendersBalancePlaceholderWithFallbackToZero() {
+		Component withBalance = TabHeaderFooter.render(
+				"&7Balance: &a{balance} &8| &e{tip}", 1, 10, "20.0", 5, "Free", "Alex", "Tip one", "$42.50");
+		assertEquals("Balance: $42.50 | Tip one", withBalance.getString());
+
+		Component emptyBalance = TabHeaderFooter.render("&7Balance: &a{balance}", 1, 10, "20.0", 5, "Free", "Alex", "", "");
+		assertEquals("Balance: 0", emptyBalance.getString());
+
+		Component nullBalance = TabHeaderFooter.render("&7Balance: &a{balance}", 1, 10, "20.0", 5, "Free", "Alex", "", null);
+		assertEquals("Balance: 0", nullBalance.getString());
+
+		Component omittedBalance = TabHeaderFooter.render("&7Balance: &a{balance}", 1, 10, "20.0", 5, "Free", "Alex");
+		assertEquals("Balance: 0", omittedBalance.getString());
+	}
 }

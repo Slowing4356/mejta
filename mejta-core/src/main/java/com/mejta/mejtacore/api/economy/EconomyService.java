@@ -5,6 +5,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 
+import net.minecraft.server.level.ServerPlayer;
+
 /**
  * One shared economy for every addon, like Vault. Obtain it with {@code MejtaCoreAPI.economy()}.
  *
@@ -68,6 +70,26 @@ public interface EconomyService {
 
 	/** In minor units; {@code 0} without an account or a provider. */
 	long balance(UUID player);
+
+	/** Convenience overload returning the player's balance in minor units. @since API version 12 */
+	default long balance(ServerPlayer player) {
+		return player == null ? 0L : balance(player.getUUID());
+	}
+
+	/**
+	 * Formatted player balance (e.g. {@code "$12.50"}) when an economy provider is active, or empty string if no
+	 * provider is registered or {@code player} is null. Ideal for sidebars, scoreboards, and tab headers.
+	 *
+	 * @since API version 12
+	 */
+	default String formattedBalance(UUID player) {
+		return player != null && isAvailable() ? format(balance(player)) : "";
+	}
+
+	/** Formatted balance for an online {@link ServerPlayer}. @since API version 12 */
+	default String formattedBalance(ServerPlayer player) {
+		return player == null ? "" : formattedBalance(player.getUUID());
+	}
 
 	/** Whether the player has at least {@code amount}. */
 	boolean has(UUID player, long amount);

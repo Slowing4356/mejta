@@ -49,8 +49,10 @@ public final class MarketBot {
 	static final int MAX_MATCHES = 5;
 	/** At most this many restocks wait at once. */
 	static final int MAX_RESTOCKS = 4;
-	/** While below {@code bot.min_listings}, the bot lists something this often (ticks). */
+	/** While below {@code bot.min_orders} (or {@code bot.min_listings} if listing is on), the bot checks this often (ticks). */
 	static final int SHELF_TICKS = 600;
+	/** Bot buy orders older than 12 hours are rotated out when at {@code bot.max_orders}. */
+	static final long STALE_ORDER_MILLIS = 12 * 3_600_000L;
 
 	private final MarketService market;
 	private final RandomGenerator random = RandomGenerator.getDefault();
@@ -67,7 +69,10 @@ public final class MarketBot {
 		tickRestocks(server);
 		if (++shelfTicks >= SHELF_TICKS) {
 			shelfTicks = 0;
-			tickShelf(server);
+			tickOrderBoard(server);
+			if (market.config().get(MarketSettings.BOT_LIST_ITEMS)) {
+				tickShelf(server);
+			}
 		}
 		if (ticksLeft < 0) {
 			reschedule();
@@ -86,7 +91,43 @@ public final class MarketBot {
 		}
 	}
 
-	/** Keeps a few of the bot's listings on sale, so a new or quiet market is never empty. */
+	/**
+	 * Keeps {@code bot.min_orders}..{@code bot.max_orders} active bot buy orders in {@code /orders},
+	 * prioritizing daily Hot Demand items (+15% bonus) and rotating out stale orders older than 12 hours.
+	 */
+	public void tickOrderBoard(MinecraftServer server) {
+		if (!market.config().get(MarketSettings.BOT_ENABLED)
+				|| !market.config().get(MarketSettings.ORDERS_ENABLED)
+				|| market.closedReason().isPresent()) {
+			return;
+		}
+		long now = System.currentTimeMillis();
+		int minOrders = market.config().get(MarketSettings.BOT_MIN_ORDERS);
+		int maxOrders = Math.max(minOrders, market.config().get(MarketSettings.BOT_MAX_ORDERS));
+		if (maxOrders <= 0) {
+			return;
+		}
+		List<BuyOrder> mine = market.store().ordersOf(PriceBook.BOT);
+		boolean rotated = false;
+		if (mine.size() >= maxOrders) {
+			Optional<BuyOrder> stale = mine.stream()
+					.filter(o -> now - o.createdMillis() >= STALE_ORDER_MILLIS)
+					.min(Comparator.comparingLong(BuyOrder::createdMillis));
+			if (stale.isPresent() && market.botCancelOrder(stale.get(), "Rotated")) {
+				MejtaMarket.log().info("{} rotated stale order {} ({})", market.botName(), stale.get().id(), stale.get().itemId());
+				rotated = true;
+			}
+		}
+		int current = market.store().ordersOf(PriceBook.BOT).size();
+		if (current < minOrders || (rotated && current < maxOrders)) {
+			List<String> orderable = orderableItems(now);
+			if (!orderable.isEmpty()) {
+				order(pickOrderItem(orderable, now), now).ifPresent(what -> MejtaMarket.log().info("{} {}", market.botName(), what));
+			}
+		}
+	}
+
+	/** Keeps a few of the bot's listings on sale when {@code bot.list_items_on_ah} is enabled. */
 	private void tickShelf(MinecraftServer server) {
 		if (!market.config().get(MarketSettings.BOT_ENABLED) || market.closedReason().isPresent()
 				|| market.store().listedBy(PriceBook.BOT).size() >= market.config().get(MarketSettings.BOT_MIN_LISTINGS)) {
@@ -131,7 +172,10 @@ public final class MarketBot {
 		for (String id : matches) {
 			market.demand().searched(player.getUUID(), id, now);
 		}
-		if (!market.config().get(MarketSettings.BOT_ENABLED) || market.closedReason().isPresent() || restocks.size() >= MAX_RESTOCKS) {
+		if (!market.config().get(MarketSettings.BOT_LIST_ITEMS)
+				|| !market.config().get(MarketSettings.BOT_ENABLED)
+				|| market.closedReason().isPresent()
+				|| restocks.size() >= MAX_RESTOCKS) {
 			return Optional.empty();
 		}
 		double chance = BotPolicy.activity(activePlayers(player.level().getServer()), market.config().get(MarketSettings.BOT_FULL_PLAYERS),
@@ -166,7 +210,9 @@ public final class MarketBot {
 			}
 		}
 		for (Map.Entry<String, Restock> e : due) {
-			if (!market.config().get(MarketSettings.BOT_ENABLED) || market.closedReason().isPresent()) {
+			if (!market.config().get(MarketSettings.BOT_LIST_ITEMS)
+					|| !market.config().get(MarketSettings.BOT_ENABLED)
+					|| market.closedReason().isPresent()) {
 				return;
 			}
 			long now = System.currentTimeMillis();
@@ -208,8 +254,9 @@ public final class MarketBot {
 		long now = System.currentTimeMillis();
 		Optional<Lot> cheap = cheapestListing(now);
 		Optional<BuyOrder> paying = bestOrder(now);
-		List<String> listable = listableItems(now);
-		List<String> orderable = orderableItems(now);
+		boolean mayList = market.config().get(MarketSettings.BOT_LIST_ITEMS);
+		List<String> listable = mayList ? listableItems(now) : List.of();
+		List<String> orderable = market.config().get(MarketSettings.ORDERS_ENABLED) ? orderableItems(now) : List.of();
 		BotPolicy.Action action = BotPolicy.choose(random, cheap.isPresent(), paying.isPresent(), !listable.isEmpty(), !orderable.isEmpty());
 		if (action == null) {
 			return Optional.empty();
@@ -218,7 +265,7 @@ public final class MarketBot {
 			case BUY_LISTING -> buyListing(cheap.get(), now);
 			case FILL_ORDER -> fillOrder(paying.get(), now);
 			case LIST_ITEMS -> list(pickByDemand(listable, now), now);
-			case PLACE_ORDER -> order(orderable.get(random.nextInt(orderable.size())), now);
+			case PLACE_ORDER -> order(pickOrderItem(orderable, now), now);
 		};
 	}
 
@@ -351,7 +398,9 @@ public final class MarketBot {
 	private List<String> orderableItems(long now) {
 		List<String> out = new ArrayList<>();
 		List<BuyOrder> mine = market.store().ordersOf(PriceBook.BOT);
-		if (mine.size() >= market.config().get(MarketSettings.BOT_MAX_ORDERS)) {
+		int maxOrders = Math.max(market.config().get(MarketSettings.BOT_MIN_ORDERS),
+				market.config().get(MarketSettings.BOT_MAX_ORDERS));
+		if (mine.size() >= maxOrders) {
 			return out;
 		}
 		long budget = available(now);
@@ -361,12 +410,26 @@ public final class MarketBot {
 				continue;
 			}
 			OptionalLong ref = market.reference(id);
-			if (ref.isPresent() && BotPolicy.buyPrice(ref.getAsLong(), buyFactor()) > 0
-					&& budget >= BotPolicy.buyPrice(ref.getAsLong(), buyFactor())) {
+			if (ref.isEmpty()) {
+				continue;
+			}
+			long unit = orderUnitPrice(id, ref.getAsLong(), now);
+			if (unit > 0 && budget >= unit) {
 				out.add(id);
 			}
 		}
 		return out;
+	}
+
+	private long orderUnitPrice(String itemId, long reference, long now) {
+		return market.isHotItem(itemId, now)
+				? BotPolicy.hotBuyPrice(reference, buyFactor(), sellFactor())
+				: BotPolicy.buyPrice(reference, buyFactor());
+	}
+
+	private String pickOrderItem(List<String> orderable, long now) {
+		List<String> hot = orderable.stream().filter(id -> market.isHotItem(id, now)).toList();
+		return pickByDemand(hot.isEmpty() ? orderable : hot, now);
 	}
 
 	/** A random item, more likely the more players searched for it lately. */
@@ -421,12 +484,14 @@ public final class MarketBot {
 		if (item.isEmpty() || ref.isEmpty()) {
 			return Optional.empty();
 		}
-		long unit = BotPolicy.buyPrice(ref.getAsLong(), buyFactor());
+		long unit = orderUnitPrice(itemId, ref.getAsLong(), now);
 		int count = BotPolicy.quantity(random, unit, available(now), new ItemStack(item.get()).getMaxStackSize());
 		if (count <= 0) {
 			return Optional.empty();
 		}
+		boolean hot = market.isHotItem(itemId, now);
 		return market.botOrder(item.get(), count, unit)
-				.map(o -> "ordered " + o.amount() + " x " + itemId + " at " + MarketService.money(o.unitPrice()) + " each");
+				.map(o -> "ordered " + o.amount() + " x " + itemId + " at " + MarketService.money(o.unitPrice()) + " each"
+						+ (hot ? " [Hot Demand +15%]" : ""));
 	}
 }

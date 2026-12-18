@@ -60,6 +60,8 @@ public final class SmpSettings {
 	public static final Setting<String> SIDEBAR_TITLE = Setting.string("scoreboard.title", "&6&lSMP")
 			.validatedBy(text -> Templates.valid(text, 48))
 			.describedAs("Title of the sidebar. & colour codes allowed");
+	public static final Setting<Boolean> SIDEBAR_SHOW_BALANCE = Setting.bool("scoreboard.show_balance", true)
+			.describedAs("Show the player's formatted economy balance in the sidebar when an economy addon is installed");
 	public static final Setting<TabScore> TAB_SCORE = Setting.enumeration("scoreboard.tab_list", TabScore.NONE)
 			.describedAs("Score shown next to every name in the player list (Tab)");
 	public static final Setting<Boolean> TAB_HEADER_FOOTER_ENABLED = Setting.bool("scoreboard.tab_header_footer.enabled", false)
@@ -67,11 +69,11 @@ public final class SmpSettings {
 	public static final Setting<String> TAB_HEADER = Setting.string("scoreboard.tab_header",
 			"&6&lMEJTA SMP\\n&7Online: &f{online}/{max} &8| &7TPS: &a{tps}")
 			.validatedBy(text -> text != null && text.length() <= 256 && text.indexOf('\u00a7') < 0)
-			.describedAs("Tab list header. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}, {tip}");
+			.describedAs("Tab list header. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}, {balance}, {tip}");
 	public static final Setting<String> TAB_FOOTER = Setting.string("scoreboard.tab_footer",
 			"&7Ping: &b{ping}ms &8| &7Rank: {rank}\\n&e{tip}")
 			.validatedBy(text -> text != null && text.length() <= 256 && text.indexOf('\u00a7') < 0)
-			.describedAs("Tab list footer. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}, {tip}");
+			.describedAs("Tab list footer. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}, {balance}, {tip}");
 	public static final Setting<String> TAB_FOOTER_TIPS = Setting.string("scoreboard.tab_footer_tips",
 			"/quests — Daily & weekly rewards|/crates claim — Claim your rank keys|Link Discord with /link|Voice Chat: mejta.de:24454")
 			.validatedBy(text -> text != null && text.length() <= 1024 && text.indexOf('\u00a7') < 0)
@@ -145,7 +147,7 @@ public final class SmpSettings {
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(OP_BYPASS,
 					AFK_PROTECTION, AFK_PROTECTION_MOBS, AFK_PROTECTION_NOTICE, AFK_TAB_LABEL, AFK_AUTO_POSE,
-					SIDEBAR_ENABLED, SIDEBAR_DEFAULT, SIDEBAR_TITLE, TAB_SCORE,
+					SIDEBAR_ENABLED, SIDEBAR_DEFAULT, SIDEBAR_TITLE, SIDEBAR_SHOW_BALANCE, TAB_SCORE,
 					TAB_HEADER_FOOTER_ENABLED, TAB_HEADER, TAB_FOOTER, TAB_FOOTER_TIPS, TAB_TIP_INTERVAL_SECONDS, LEADERBOARD,
 					XP_CLUMP, XP_CLUMP_RADIUS, XP_INSTANT, XP_RESPECT_OTHER_CLUMP_MODS, XP_MAX_ORB_VALUE,
 					DROPS_MERGE_RADIUS, DROPS_STACK, DROPS_MAX_PILE, DROPS_SHOW_COUNT,

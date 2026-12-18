@@ -17,12 +17,19 @@ public final class SidebarLines {
 	}
 
 	public static List<String> of(SidebarView view, PlayerStats me, List<PlayerStats> top, int online) {
+		return of(view, me, top, online, "");
+	}
+
+	public static List<String> of(SidebarView view, PlayerStats me, List<PlayerStats> top, int online, String formattedBalance) {
 		List<String> lines = new ArrayList<>();
 		switch (view) {
 			case OFF -> {
 				return lines;
 			}
 			case MY_STATS -> {
+				if (formattedBalance != null && !formattedBalance.isBlank()) {
+					lines.add("\u00a77Balance: \u00a7a" + formattedBalance);
+				}
 				lines.add("\u00a77Kills: \u00a7f" + me.kills());
 				lines.add("\u00a77Deaths: \u00a7f" + me.deaths());
 				lines.add("\u00a77K/D: \u00a7f" + me.kd());

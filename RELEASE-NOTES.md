@@ -1,17 +1,16 @@
-# Mejta v2026.12.3 (5-Tier Crates Ladder & Quest Mapping)
+# Mejta v2026.12.4 (Sidebar Balance & Economy-Driving MarketBot)
 
 All thirteen Mejta mods for **Minecraft Java 26.1.2** (Fabric Loader 0.19.5+, Fabric API 0.155.3+26.1.2, Java 25).
 
-## What's New in v2026.12.3
+## What's New in v2026.12.4
 
-- **MejtaCrates 1.4.1 (`DefaultCrates` + `/crates admin seed [force]`):**
-  - Replaced the single example crate with a complete **5-tier crate ladder** (`common` → `adventurer` → `explorer` → `heroic` → `mythic`), each containing **24–26 rewards** (within 20–30) and steeper, rarer weight curves (`total weight = 1,000`, top chase items at `0.1%–0.5%` with `broadcast = true`):
-    - **Common Crate** (`common`, 24 rewards) — early-SMP supplies; rare chase: Diamond, Saddle, Name Tag, Golden Apple (`0.2%`).
-    - **Adventurer Crate** (`adventurer`, 25 rewards) — mid-early gear & utility; rare chase: 2× Diamond, Golden Apple, Nautilus Shell, Totem of Undying (`0.1%`).
-    - **Explorer Crate** (`explorer`, 26 rewards) — exploration loot; rare chase: Ancient Debris, Heart of the Sea, Sniffer Egg, Enchanted Golden Apple (`0.1%`).
-    - **Heroic Crate** (`heroic`, 26 rewards) — supporter/VIP tier; rare chase: Shulker Box, Totem, Netherite Ingot, Trident, Nether Star, Elytra (`0.1%`).
-    - **Mythic Crate** (`mythic`, 26 rewards) — top VIP+ / 7-day streak / community goal tier; ultra-rare chase: Netherite Ingot, Wither Skull, Enchanted Golden Apple, Beacon, Elytra, Heavy Core (`0.1%`).
-  - On startup, missing default crates are seeded automatically without overwriting existing admin crates; run `/crates admin seed` to add missing crates on a live server, or `/crates admin seed force` to overwrite all 5 with the new 24–26 item rarer loot tables.
-- **MejtaQuests 1.2.1:**
-  - Mapped quest difficulty tiers directly to the 2 new crates + Explorer (`EASY → common`, `MEDIUM → adventurer`, `HARD → explorer`) with automatic v1→v2 config migration.
-  - Daily 3-day streak awards `explorer`, 7-day streak awards `mythic`, and the weekly co-op Community Goal awards `mythic`.
+- **MejtaCore 2.3.0 (API v12):**
+  - Added player balance convenience methods on `EconomyService` (`balance(ServerPlayer)`, `formattedBalance(UUID)`, `formattedBalance(ServerPlayer)`) and `MejtaCoreAPI.playerBalance(...)` so sidebars, HUDs, and addons can display formatted player balances cleanly.
+- **MejtaSMP 2.2.1:**
+  - **Sidebar Balance Showcase** (`scoreboard.show_balance`, default `true`): displays `Balance: <formatted>` prominently at the top of the `MY_STATS` sidebar whenever an economy addon (such as MejtaEconomy) is active.
+  - Added `{balance}` placeholder support in Tab header/footer templates.
+- **MejtaMarket 2.1.0:**
+  - **Player-Driven `/ah`, Order-Focused MarketBot:** `bot.list_items_on_ah` defaults to `false` so the bot never clutters `/ah` with synthetic listings — instead it keeps **10–20 active buy orders** stocked in `/orders` (`bot.min_orders: 10`, `bot.max_orders: 20`) and buys fairly-priced player `/ah` listings.
+  - **Opt-In Default ON:** `bot.opt_in_default` is now `true` so players participate in bot liquidity out of the box (and can toggle OFF anytime in `/ah` or `/orders`).
+  - **Lower Fees:** `fees.listing_percent` reduced `1.0% → 0.5%` and `fees.sales_tax_percent` reduced `5.0% → 3.0%` (automatically migrated from untouched v2 configs, while keeping rank fee scaling `mejtamarket.fees.*`).
+  - **Economy-Moving Mechanics:** Increased daily bot liquidity (`15,000` budget / `50,000` cap, `1–4` min cadence), daily rotating **★ Hot Demand (+15%)** items on `/orders`, 12-hour stale bot order rotation, and clickable `[Fill Order]` chat hints when a player lists an item on `/ah` that already has a high-paying `/orders` buyer.

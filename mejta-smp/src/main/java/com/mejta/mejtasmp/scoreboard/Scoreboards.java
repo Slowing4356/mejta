@@ -114,7 +114,8 @@ public final class Scoreboards {
 			Stat ranked = SidebarLines.rankedBy(view);
 			List<PlayerStats> top = ranked == null ? List.of() : tops.computeIfAbsent(ranked, s -> book.top(s, SidebarLines.TOP_SIZE));
 			PlayerStats me = book.get(player.getUUID()).orElse(PlayerStats.empty(player.getUUID(), player.getGameProfile().name()));
-			sidebar.show(player, title, SidebarLines.of(view, me, top, online));
+			String balance = config.get(SmpSettings.SIDEBAR_SHOW_BALANCE) ? MejtaCoreAPI.playerBalance(player) : "";
+			sidebar.show(player, title, SidebarLines.of(view, me, top, online, balance));
 		}
 		TabList.update(server, config.get(SmpSettings.TAB_SCORE), book);
 		TabHeaderFooter.updateAll(server, config);

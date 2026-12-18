@@ -1,6 +1,10 @@
 package com.mejta.mejtamarket.bot;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
 import java.util.random.RandomGenerator;
 
 /**
@@ -15,6 +19,10 @@ import java.util.random.RandomGenerator;
  * {@code [sellPrice, ceil(ref * band)]}.
  */
 public final class BotPolicy {
+	/** Hot Demand buy-order multiplier (+15% bonus). */
+	public static final double HOT_DEMAND_BONUS = 1.15;
+	private static final long DAY_MILLIS = 86_400_000L;
+
 	public enum Action {
 		/** Buy a player's listing that is cheap enough. */
 		BUY_LISTING,
@@ -57,6 +65,32 @@ public final class BotPolicy {
 			return 0;
 		}
 		return Math.max(0, (long) Math.floor(reference * Math.min(buyFactor, 0.99)));
+	}
+
+	/**
+	 * Unit price a bot buy order pays for a daily Hot Demand item (+15% bonus), safely capped
+	 * strictly below {@link #sellPrice(long, double, double)} so zero arbitrage exists.
+	 */
+	public static long hotBuyPrice(long reference, double buyFactor, double sellFactor) {
+		long base = buyPrice(reference, buyFactor);
+		if (base <= 0) {
+			return 0;
+		}
+		long boosted = (long) Math.floor(base * HOT_DEMAND_BONUS);
+		long maxSafe = sellPrice(reference, buyFactor, sellFactor) - 1;
+		return Math.max(base, Math.min(boosted, maxSafe));
+	}
+
+	/** Deterministic daily rotating subset of {@code items} for Hot Demand (+15% buy orders). */
+	public static List<String> hotItems(List<String> items, long now, int count) {
+		if (items == null || items.isEmpty() || count <= 0) {
+			return List.of();
+		}
+		List<String> pool = new ArrayList<>(items);
+		Collections.sort(pool);
+		long day = Math.floorDiv(now, DAY_MILLIS);
+		Collections.shuffle(pool, new Random(day * 0x9E3779B97F4A7C15L ^ 0x517CC1B727220A95L));
+		return List.copyOf(pool.subList(0, Math.min(count, pool.size())));
 	}
 
 	/** Lowest unit price the bot sells for; always above what it pays. */

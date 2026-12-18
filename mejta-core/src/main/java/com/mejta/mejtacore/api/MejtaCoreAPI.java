@@ -3,6 +3,7 @@ package com.mejta.mejtacore.api;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 import org.slf4j.Logger;
@@ -101,13 +102,17 @@ import com.mejta.mejtacore.storage.RecordLogs;
  *
  * <h2>API version 11 (MejtaCore 2.2.0)</h2>
  * Shared server-wide Boss-Bar Event service ({@link #bossBars()}) and unlockable chat tags ({@link ChatService#chatTag}).
+ *
+ * <h2>API version 12 (MejtaCore 2.3.0)</h2>
+ * Player balance convenience helpers ({@link #playerBalance(UUID)}, {@link #playerBalance(ServerPlayer)},
+ * {@link EconomyService#formattedBalance}) for sidebar/HUD balance showcases.
  */
 public final class MejtaCoreAPI {
 	/**
 	 * Version of the public API contract. Incremented when the API changes in a way addons may need
 	 * to check for. Addons should prefer a {@code fabric.mod.json} version range on {@code mejtacore}.
 	 */
-	public static final int API_VERSION = 11;
+	public static final int API_VERSION = 12;
 
 	private MejtaCoreAPI() {
 	}
@@ -295,6 +300,25 @@ public final class MejtaCoreAPI {
 	 */
 	public static EconomyService economy() {
 		return Economy.get();
+	}
+
+	/**
+	 * Formatted economy balance for {@code player} (e.g. {@code "$12.50"}), or empty string if no economy addon
+	 * is installed.
+	 *
+	 * @since API version 12
+	 */
+	public static String playerBalance(UUID player) {
+		return economy().formattedBalance(player);
+	}
+
+	/**
+	 * Formatted economy balance for {@code player}, or empty string if no economy addon is installed.
+	 *
+	 * @since API version 12
+	 */
+	public static String playerBalance(ServerPlayer player) {
+		return economy().formattedBalance(player);
 	}
 
 	/**
