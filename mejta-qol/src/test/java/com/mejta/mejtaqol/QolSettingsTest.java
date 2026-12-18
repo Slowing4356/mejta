@@ -21,7 +21,7 @@ class QolSettingsTest {
 			assertFalse(s.description().isBlank(), s.key());
 			assertFalse(s.isSecret(), s.key());
 		}
-		assertEquals(56, keys.size(), "a setting was added or removed: update the README's settings table");
+		assertEquals(57, keys.size(), "a setting was added or removed: update the README's settings table");
 	}
 
 	@Test
@@ -33,5 +33,12 @@ class QolSettingsTest {
 		assertFalse(QolSettings.MOTD_TEXT.isValid(""));
 		assertFalse(QolSettings.AFK_KICK_MESSAGE.isValid("x".repeat(201)));
 		assertTrue(QolSettings.RTP_ENABLED.isExperimental());
+		assertTrue(QolSettings.WARMUP_SHORT_SECONDS.isValid(1));
+		assertFalse(QolSettings.WARMUP_SHORT_SECONDS.isValid(-1));
+		assertFalse(QolSettings.WARMUP_SHORT_SECONDS.isValid(61));
+		assertTrue(QolSettings.NICK_MAX_LENGTH.isValid(24));
+		assertFalse(QolSettings.NICK_MAX_LENGTH.isValid(2));
+		assertFalse(QolSettings.NICK_MAX_LENGTH.isValid(65));
+		assertEquals(3, QolSettings.SPEC.version());
 	}
 }

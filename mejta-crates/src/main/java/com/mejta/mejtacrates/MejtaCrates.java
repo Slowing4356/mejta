@@ -38,6 +38,8 @@ public final class MejtaCrates implements MejtaAddon {
 	private static volatile ConfigHandle config;
 	private static volatile Logger log;
 	private static volatile CrateService service;
+	private static volatile ClaimService claimService;
+	private static volatile KeyAllScheduler keyAllScheduler;
 
 	@Override
 	public void registerAddons(AddonRegistrar registrar) {
@@ -55,6 +57,8 @@ public final class MejtaCrates implements MejtaAddon {
 					CrateStore store = new CrateStore(MejtaCoreAPI.dataStore(ID), problem -> log.warn("MejtaCrates data: {}", problem));
 					store.load();
 					service = new CrateService(store, config, log);
+					claimService = new ClaimService(store.raw(), service, config, log);
+					keyAllScheduler = new KeyAllScheduler(service, config, log);
 					CrateCommands.register();
 					MejtaCoreAPI.registerServerCommands(ID, (root, buildContext) -> root
 							.then(Commands.literal("status")
@@ -67,8 +71,14 @@ public final class MejtaCrates implements MejtaAddon {
 										return 1;
 									})));
 					CrateHooks.register();
-					ServerLifecycleEvents.SERVER_STARTED.register(MejtaCrates::createExample);
-					ServerLifecycleEvents.SERVER_STOPPING.register(server -> service.stopAll());
+					ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+						createExample(server);
+						keyAllScheduler.start(server);
+					});
+					ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+						keyAllScheduler.stop();
+						service.stopAll();
+					});
 					ServerPlayerEvents.JOIN.register(player -> service.onJoin(player));
 					log.info("MejtaCrates initialized with {} crate(s)", store.crates().size());
 				})
@@ -115,6 +125,14 @@ public final class MejtaCrates implements MejtaAddon {
 
 	public static CrateService service() {
 		return service;
+	}
+
+	public static ClaimService claimService() {
+		return claimService;
+	}
+
+	public static KeyAllScheduler keyAllScheduler() {
+		return keyAllScheduler;
 	}
 
 	/** {@code null} before initialization or if MejtaCrates failed: hooks then change nothing. */

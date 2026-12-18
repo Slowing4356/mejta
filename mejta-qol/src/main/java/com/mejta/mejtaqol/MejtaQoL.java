@@ -29,12 +29,18 @@ import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtaqol.afk.AfkManager;
 import com.mejta.mejtaqol.chat.Replies;
 import com.mejta.mejtaqol.chat.ReplyCommand;
+import com.mejta.mejtaqol.cosmetic.CondenseCommand;
+import com.mejta.mejtaqol.cosmetic.HatCommand;
+import com.mejta.mejtaqol.cosmetic.NickCommand;
+import com.mejta.mejtaqol.cosmetic.SitManager;
 import com.mejta.mejtaqol.data.Prefs;
+import com.mejta.mejtaqol.enderchest.EnderChestManager;
 import com.mejta.mejtaqol.home.HomeCommands;
 import com.mejta.mejtaqol.home.Homes;
 import com.mejta.mejtaqol.misc.QolHelp;
 import com.mejta.mejtaqol.misc.Welcome;
 import com.mejta.mejtaqol.rtp.RandomTeleport;
+import com.mejta.mejtaqol.shulker.ShulkerHand;
 import com.mejta.mejtaqol.spawn.SpawnCommands;
 import com.mejta.mejtaqol.station.Stations;
 import com.mejta.mejtaqol.teleport.Teleports;
@@ -60,6 +66,8 @@ public final class MejtaQoL implements MejtaAddon {
 	private static volatile RandomTeleport rtp;
 	private static volatile AfkManager afk;
 	private static volatile Replies replies;
+	private static volatile EnderChestManager enderChests;
+	private static volatile SitManager sit;
 	private static volatile MinecraftServer server;
 
 	@Override
@@ -86,6 +94,8 @@ public final class MejtaQoL implements MejtaAddon {
 					rtp = new RandomTeleport(config, teleports);
 					afk = new AfkManager(config);
 					replies = new Replies();
+					enderChests = new EnderChestManager(MejtaCoreAPI.dataDirectory(ID).resolve("enderchests"));
+					sit = new SitManager();
 
 					TpaCommands.register();
 					HomeCommands.register();
@@ -93,9 +103,15 @@ public final class MejtaQoL implements MejtaAddon {
 					WarpCommands.register();
 					RandomTeleport.register();
 					Stations.register();
+					HatCommand.register();
+					SitManager.register();
+					NickCommand.register();
+					CondenseCommand.register();
 					AfkManager.register();
 					ReplyCommand.register();
 					QolHelp.register();
+					EnderChestManager.registerEvents();
+					ShulkerHand.registerEvents();
 					MejtaCoreAPI.registerServerCommands(ID, MejtaQoL::adminCommands);
 					config.addChangeListener(MejtaQoL::settingsChanged);
 					registerEvents();
@@ -106,6 +122,10 @@ public final class MejtaQoL implements MejtaAddon {
 
 	private static void registerEvents() {
 		ServerLifecycleEvents.SERVER_STARTING.register(MejtaQoL::serverStarting);
+		ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
+			enderChests.onServerStop(s);
+			sit.discardAll();
+		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
 			server = null;
 			resetState();
@@ -121,18 +141,22 @@ public final class MejtaQoL implements MejtaAddon {
 			rtp.onLeave(player.getUUID());
 			homes.forget(player.getUUID());
 			prefs.forget(player.getUUID());
+			enderChests.onLeave(server, player);
+			sit.onLeave(player.getUUID());
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) ->
 				teleports.onDamage(entity, source, damage));
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			if (entity instanceof ServerPlayer player) {
 				teleports.onLeave(player.getUUID());
+				sit.onDeath(player.getUUID());
 				Welcome.onDeath(player);
 			}
 		});
 		ServerTickEvents.END_SERVER_TICK.register(s -> {
 			teleports.tick(s);
 			rtp.tick(s);
+			sit.tick(s);
 			if (s.getTickCount() % 20 == 0) {
 				tpa.tick();
 				afk.tick(s);
@@ -166,6 +190,8 @@ public final class MejtaQoL implements MejtaAddon {
 		replies.clear();
 		homes.clear();
 		prefs.clear();
+		enderChests.reset();
+		sit.discardAll();
 	}
 
 	/**
@@ -256,5 +282,13 @@ public final class MejtaQoL implements MejtaAddon {
 
 	public static Replies repliesOrNull() {
 		return replies;
+	}
+
+	public static EnderChestManager enderChests() {
+		return enderChests;
+	}
+
+	public static SitManager sit() {
+		return sit;
 	}
 }

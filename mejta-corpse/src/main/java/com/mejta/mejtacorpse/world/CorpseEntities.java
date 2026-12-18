@@ -107,6 +107,7 @@ public final class CorpseEntities {
 		body.put("profile", ResolvableProfile.CODEC.encodeStart(NbtOps.INSTANCE, profile(corpse, playerSkin)).getOrThrow());
 		body.putString("pose", "sleeping");
 		body.putBoolean("immovable", true);
+		body.putBoolean("NoAI", true);
 		body.putBoolean("hide_description", true);
 		Entity mannequin = load(level, body);
 
@@ -135,10 +136,12 @@ public final class CorpseEntities {
 			mannequin.setCustomNameVisible(true);
 		}
 		hitbox.setPos(corpse.x(), y, corpse.z());
+		hitbox.setNoGravity(true);
 		hitbox.setInvulnerable(true);
 		for (Entity e : new Entity[] {mannequin, hitbox}) {
 			e.addTag(TAG);
 			e.addTag(TAG_PREFIX + corpse.id());
+			e.addTag("carryon:blacklisted");
 		}
 		if (!level.addFreshEntity(mannequin)) {
 			return Optional.empty();

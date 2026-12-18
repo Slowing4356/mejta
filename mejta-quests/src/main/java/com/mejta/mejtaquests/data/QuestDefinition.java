@@ -1,0 +1,243 @@
+package com.mejta.mejtaquests.data;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+/**
+ * Immutable definition of one quest in the configurable pool ({@code config/mejta/mejtaquests.json}).
+ *
+ * <p>Targets are matched against registry IDs (blocks, biomes, items, or entity types) without requiring any
+ * optional content mod at compile time. Supported patterns:
+ * <ul>
+ *   <li>Exact ID: {@code minecraft:deepslate_diamond_ore}, {@code regions_unexplored:redwoods}</li>
+ *   <li>Glob wildcards with {@code *}: {@code regions_unexplored:*}, {@code farmersdelight:*}, {@code *_ore}</li>
+ *   <li>Convenience aliases: {@code any} / {@code *}, {@code any_regions_unexplored}, {@code any_farmers_delight}</li>
+ *   <li>Unqualified keyword (no {@code :} or {@code *}): matches the path part (e.g. {@code diamond_ore} matches
+ *       both {@code minecraft:diamond_ore} and {@code minecraft:deepslate_diamond_ore})</li>
+ * </ul>
+ */
+public record QuestDefinition(
+		String id,
+		String title,
+		String description,
+		QuestCycle cycle,
+		QuestType type,
+		List<String> targets,
+		int required,
+		String icon,
+		String rewardLabel,
+		String rewardCommand,
+		String fallbackItem,
+		int fallbackCount) {
+
+	public static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_.-]{0,63}");
+
+	public QuestDefinition {
+		Objects.requireNonNull(id, "id");
+		id = id.trim().toLowerCase(Locale.ROOT);
+		if (!ID_PATTERN.matcher(id).matches()) {
+			throw new IllegalArgumentException("Invalid quest id: " + id);
+		}
+		title = title == null || title.isBlank() ? id : title.trim();
+		description = description == null ? "" : description.trim();
+		Objects.requireNonNull(cycle, "cycle");
+		Objects.requireNonNull(type, "type");
+		targets = targets == null ? List.of() : targets.stream()
+				.filter(Objects::nonNull)
+				.map(s -> s.trim().toLowerCase(Locale.ROOT))
+				.filter(s -> !s.isEmpty())
+				.distinct()
+				.toList();
+		if (targets.isEmpty()) {
+			throw new IllegalArgumentException("Quest '" + id + "' must have at least one target");
+		}
+		if (required < 1) {
+			throw new IllegalArgumentException("Quest '" + id + "' required count must be >= 1");
+		}
+		icon = icon == null || icon.isBlank() ? defaultIconFor(type) : icon.trim().toLowerCase(Locale.ROOT);
+		rewardCommand = stripLeadingSlash(rewardCommand == null ? "" : rewardCommand);
+		rewardLabel = rewardLabel == null || rewardLabel.isBlank() ? defaultRewardLabel(cycle) : rewardLabel.trim();
+		fallbackItem = fallbackItem == null ? "" : fallbackItem.trim().toLowerCase(Locale.ROOT);
+		fallbackCount = Math.max(0, Math.min(fallbackCount, 64));
+	}
+
+	/** Whether a registry ID (e.g. {@code regions_unexplored:redwoods} or {@code farmersdelight:beef_stew}) matches this quest. */
+	public boolean matchesTarget(String candidateId) {
+		if (candidateId == null || candidateId.isBlank()) {
+			return false;
+		}
+		String normalized = candidateId.trim().toLowerCase(Locale.ROOT);
+		for (String pattern : targets) {
+			if (matchesPattern(pattern, normalized)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Formats the reward command for a specific player and quest, stripping any leading slash. */
+	public String formatRewardCommand(String playerName, String playerUuid) {
+		if (rewardCommand.isEmpty()) {
+			return "";
+		}
+		return stripLeadingSlash(rewardCommand
+				.replace("{player}", playerName)
+				.replace("{uuid}", playerUuid)
+				.replace("{quest}", id)
+				.replace("{title}", title));
+	}
+
+	/** Whether this quest's primary reward command targets MejtaCrates ({@code crates ...}). */
+	public boolean targetsMejtaCrates() {
+		String lower = rewardCommand.toLowerCase(Locale.ROOT);
+		return lower.startsWith("crates ") || lower.startsWith("mejtaadmin mejtacrates ");
+	}
+
+	public boolean hasFallbackItem() {
+		return !fallbackItem.isEmpty() && fallbackCount > 0;
+	}
+
+	public JsonObject toJson() {
+		JsonObject obj = new JsonObject();
+		obj.addProperty("id", id);
+		obj.addProperty("title", title);
+		obj.addProperty("description", description);
+		obj.addProperty("cycle", cycle.name());
+		obj.addProperty("type", type.name());
+		JsonArray arr = new JsonArray();
+		for (String target : targets) {
+			arr.add(target);
+		}
+		obj.add("targets", arr);
+		obj.addProperty("required", required);
+		obj.addProperty("icon", icon);
+		obj.addProperty("reward_label", rewardLabel);
+		obj.addProperty("reward_command", rewardCommand);
+		if (hasFallbackItem()) {
+			obj.addProperty("fallback_item", fallbackItem);
+			obj.addProperty("fallback_count", fallbackCount);
+		}
+		return obj;
+	}
+
+	public static Optional<QuestDefinition> fromJson(JsonObject obj) {
+		if (obj == null) {
+			return Optional.empty();
+		}
+		try {
+			String id = str(obj, "id");
+			String title = str(obj, "title");
+			String description = str(obj, "description");
+			Optional<QuestCycle> cycle = QuestCycle.parse(str(obj, "cycle"));
+			Optional<QuestType> type = QuestType.parse(str(obj, "type"));
+			if (id.isEmpty() || cycle.isEmpty() || type.isEmpty()) {
+				return Optional.empty();
+			}
+			List<String> targets = new ArrayList<>();
+			if (obj.has("targets") && obj.get("targets").isJsonArray()) {
+				for (JsonElement el : obj.getAsJsonArray("targets")) {
+					if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+						targets.add(el.getAsString());
+					}
+				}
+			} else if (obj.has("target") && obj.get("target").isJsonPrimitive()) {
+				targets.add(obj.get("target").getAsString());
+			}
+			int required = obj.has("required") && obj.get("required").isJsonPrimitive() ? obj.get("required").getAsInt() : 1;
+			String icon = str(obj, "icon");
+			String rewardLabel = str(obj, "reward_label");
+			String rewardCommand = str(obj, "reward_command");
+			String fallbackItem = str(obj, "fallback_item");
+			int fallbackCount = obj.has("fallback_count") && obj.get("fallback_count").isJsonPrimitive()
+					? obj.get("fallback_count").getAsInt() : 0;
+			return Optional.of(new QuestDefinition(id, title, description, cycle.get(), type.get(),
+					targets, required, icon, rewardLabel, rewardCommand, fallbackItem, fallbackCount));
+		} catch (RuntimeException e) {
+			return Optional.empty();
+		}
+	}
+
+	public static boolean matchesPattern(String pattern, String normalizedId) {
+		if (pattern == null || pattern.isEmpty() || normalizedId == null || normalizedId.isEmpty()) {
+			return false;
+		}
+		String p = pattern.trim().toLowerCase(Locale.ROOT);
+		if (p.equals("*") || p.equals("any")) {
+			return true;
+		}
+		if (p.equals("any_regions_unexplored")) {
+			return normalizedId.startsWith("regions_unexplored:");
+		}
+		if (p.equals("any_farmers_delight")) {
+			return normalizedId.startsWith("farmersdelight:");
+		}
+		if (p.contains("*")) {
+			return matchesGlob(p, normalizedId);
+		}
+		if (p.contains(":")) {
+			return normalizedId.equals(p);
+		}
+		int colon = normalizedId.indexOf(':');
+		String path = colon >= 0 ? normalizedId.substring(colon + 1) : normalizedId;
+		return path.equals(p) || path.contains(p);
+	}
+
+	private static boolean matchesGlob(String glob, String text) {
+		String[] parts = glob.split("\\*", -1);
+		int pos = 0;
+		for (int i = 0; i < parts.length; i++) {
+			String part = parts[i];
+			if (part.isEmpty()) {
+				continue;
+			}
+			if (i == 0 && !glob.startsWith("*")) {
+				if (!text.startsWith(part)) {
+					return false;
+				}
+				pos = part.length();
+			} else if (i == parts.length - 1 && !glob.endsWith("*")) {
+				return text.length() - pos >= part.length() && text.endsWith(part);
+			} else {
+				int found = text.indexOf(part, pos);
+				if (found < 0) {
+					return false;
+				}
+				pos = found + part.length();
+			}
+		}
+		return true;
+	}
+
+	private static String stripLeadingSlash(String cmd) {
+		String trimmed = cmd.trim();
+		while (trimmed.startsWith("/")) {
+			trimmed = trimmed.substring(1).trim();
+		}
+		return trimmed;
+	}
+
+	private static String defaultIconFor(QuestType type) {
+		return switch (type) {
+			case MINING -> "minecraft:iron_pickaxe";
+			case BIOME_EXPLORE -> "minecraft:compass";
+			case CRAFT_OR_COOK -> "minecraft:cooked_beef";
+			case MOB_KILL -> "minecraft:iron_sword";
+		};
+	}
+
+	private static String defaultRewardLabel(QuestCycle cycle) {
+		return cycle == QuestCycle.DAILY ? "1x Daily Crate Key" : "1x Weekly Crate Key";
+	}
+
+	private static String str(JsonObject obj, String key) {
+		return obj.has(key) && obj.get(key).isJsonPrimitive() ? obj.get(key).getAsString() : "";
+	}
+}

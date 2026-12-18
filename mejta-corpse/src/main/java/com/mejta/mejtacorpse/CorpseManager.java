@@ -15,6 +15,7 @@ import com.google.gson.JsonElement;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -34,6 +35,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.Vec3;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditActor;
@@ -175,8 +177,13 @@ public final class CorpseManager {
 		}
 		// 3. Active.
 		activate(srv, pending);
+		if (config.get(CorpseSettings.COMPASS_ENABLED)) {
+			player.setLastDeathLocation(Optional.of(GlobalPos.of(level.dimension(), BlockPos.containing(pending.x(), pending.y(), pending.z()))));
+		}
 		if (config.get(CorpseSettings.DEATH_MESSAGE)) {
-			player.sendSystemMessage(describe(store.get(pending.id()).orElse(pending), true, mayOpenRemotely(player, pending)));
+			CorpseRecord current = store.get(pending.id()).orElse(pending);
+			player.sendSystemMessage(describe(current, true, mayOpenRemotely(player, current), hasClickableCoords(player),
+					MejtaCoreAPI.hasPermission(player, CorpsePermissions.ADMIN)));
 		}
 		return true;
 	}
@@ -248,12 +255,18 @@ public final class CorpseManager {
 			return InteractionResult.PASS;
 		}
 		if (hand != InteractionHand.MAIN_HAND) {
+			if (config.get(CorpseSettings.CARRYON_IMMUNITY) && player.isShiftKeyDown() && player.getItemInHand(hand).isEmpty()) {
+				return InteractionResult.FAIL;
+			}
 			return InteractionResult.SUCCESS;
 		}
 		if (player.containerMenu instanceof CorpseMenu menu && menu.corpse().record().id().equals(corpse.get().id())) {
 			return InteractionResult.SUCCESS;
 		}
-		open(player, corpse.get(), false);
+		boolean opened = open(player, corpse.get(), false);
+		if (!opened && config.get(CorpseSettings.CARRYON_IMMUNITY) && player.isShiftKeyDown() && player.getMainHandItem().isEmpty()) {
+			return InteractionResult.FAIL;
+		}
 		return InteractionResult.SUCCESS;
 	}
 
@@ -494,7 +507,7 @@ public final class CorpseManager {
 		store.clear();
 	}
 
-	/** Every server tick: repairs; every 5 seconds: expiry. */
+	/** Every server tick: repairs; every 5 ticks: CarryOn/position guard; every 10 ticks: compass HUD; every 5 seconds: expiry. */
 	public void tick(MinecraftServer srv) {
 		if (!repairs.isEmpty()) {
 			for (String id : List.copyOf(repairs)) {
@@ -502,9 +515,118 @@ public final class CorpseManager {
 				repair(srv, id);
 			}
 		}
-		if (srv.getTickCount() % 100 == 0) {
+		int ticks = srv.getTickCount();
+		if (ticks % 5 == 0 && config.get(CorpseSettings.CARRYON_IMMUNITY)) {
+			guardCorpsePositions(srv);
+		}
+		if (ticks % 10 == 0 && config.get(CorpseSettings.COMPASS_ENABLED) && config.get(CorpseSettings.COMPASS_ACTIONBAR_HUD)) {
+			tickCompassHud(srv);
+		}
+		if (ticks % 100 == 0) {
 			expire(srv);
 		}
+	}
+
+	/** Dismounts any corpse entity that somehow started riding and snaps moved corpse entities back to death coords. */
+	private void guardCorpsePositions(MinecraftServer srv) {
+		for (CorpseRecord corpse : store.all()) {
+			if (corpse.state() != CorpseRecord.State.ACTIVE) {
+				continue;
+			}
+			Optional<ServerLevel> levelOpt = CorpseEntities.level(srv, corpse);
+			if (levelOpt.isEmpty()) {
+				continue;
+			}
+			ServerLevel level = levelOpt.get();
+			double ty = Math.max(corpse.y(), level.getMinY() + 1);
+			guardEntity(level, corpse.body(), corpse.x(), ty, corpse.z(), corpse.yaw(), true);
+			guardEntity(level, corpse.hitbox(), corpse.x(), ty, corpse.z(), corpse.yaw(), false);
+		}
+	}
+
+	private static void guardEntity(ServerLevel level, UUID entityId, double tx, double ty, double tz, float yaw, boolean restoreYaw) {
+		if (entityId == null) {
+			return;
+		}
+		Entity entity = level.getEntity(entityId);
+		if (entity == null || entity.isRemoved()) {
+			return;
+		}
+		boolean displaced = entity.isPassenger() || entity.distanceToSqr(tx, ty, tz) > 0.25;
+		if (!displaced) {
+			return;
+		}
+		if (entity.isPassenger()) {
+			entity.stopRiding();
+		}
+		entity.setDeltaMovement(Vec3.ZERO);
+		entity.teleportTo(tx, ty, tz);
+		if (restoreYaw) {
+			entity.setYRot(yaw);
+			entity.setYHeadRot(yaw);
+			entity.setYBodyRot(yaw);
+		}
+	}
+
+	/** Updates the action-bar Recovery Compass HUD for players holding a Recovery Compass with {@code mejtacorpse.compass}. */
+	private void tickCompassHud(MinecraftServer srv) {
+		for (ServerPlayer player : srv.getPlayerList().getPlayers()) {
+			if (!player.getMainHandItem().is(Items.RECOVERY_COMPASS) && !player.getOffhandItem().is(Items.RECOVERY_COMPASS)) {
+				continue;
+			}
+			if (!MejtaCoreAPI.hasPermission(player, CorpsePermissions.COMPASS)) {
+				continue;
+			}
+			List<CorpseRecord> own = store.ofOwner(player.getUUID());
+			if (own.isEmpty()) {
+				continue;
+			}
+			String dim = player.level().dimension().identifier().toString();
+			CompassTracker.findNearestActive(own, dim, player.getX(), player.getY(), player.getZ())
+					.ifPresent(corpse -> player.sendOverlayMessage(
+							CompassTracker.formatHud(corpse, dim, player.getX(), player.getY(), player.getZ())));
+		}
+	}
+
+	/** Points the player's Recovery Compass and prints distance & direction to their latest active corpse. */
+	public int showCompass(ServerPlayer player) {
+		if (!config.get(CorpseSettings.COMPASS_ENABLED)) {
+			player.sendSystemMessage(Component.literal("Corpse compass tracking is currently disabled.").withStyle(ChatFormatting.RED));
+			return 0;
+		}
+		Optional<CorpseRecord> latest = CompassTracker.findLatestActive(store.ofOwner(player.getUUID()));
+		if (latest.isEmpty()) {
+			player.sendSystemMessage(Component.literal("You have no active corpses to track.").withStyle(ChatFormatting.GRAY));
+			return 0;
+		}
+		CorpseRecord corpse = latest.get();
+		CorpseEntities.level(player.level().getServer(), corpse).ifPresent(lvl ->
+				player.setLastDeathLocation(Optional.of(GlobalPos.of(lvl.dimension(), BlockPos.containing(corpse.x(), corpse.y(), corpse.z())))));
+		String dim = player.level().dimension().identifier().toString();
+		boolean clickable = hasClickableCoords(player);
+		MutableComponent msg;
+		if (corpse.dimension().equals(dim)) {
+			int dist = CompassTracker.distanceBlocks(player.getX(), player.getY(), player.getZ(), corpse.x(), corpse.y(), corpse.z());
+			String dir = CompassTracker.cardinalDirection(player.getX(), player.getZ(), corpse.x(), corpse.z());
+			String bearing = dir.equals("HERE") ? dist + "m away" : dist + "m " + dir;
+			msg = Component.literal("Latest corpse: ").withStyle(ChatFormatting.GRAY)
+					.append(Component.literal(bearing).withStyle(ChatFormatting.AQUA))
+					.append(Component.literal(" at ").withStyle(ChatFormatting.GRAY))
+					.append(CompassTracker.formatCoords(corpse, clickable));
+		} else {
+			msg = Component.literal("Latest corpse is in another dimension at ").withStyle(ChatFormatting.GRAY)
+					.append(CompassTracker.formatCoords(corpse, clickable));
+		}
+		if (clickable) {
+			msg.append(Component.literal(" ")).append(CompassTracker.coordsButton(corpse));
+		}
+		player.sendSystemMessage(msg);
+		return 1;
+	}
+
+	boolean hasClickableCoords(ServerPlayer player) {
+		return !config.get(CorpseSettings.DEATH_COORDS_REQUIRE_PERM)
+				|| MejtaCoreAPI.hasPermission(player, CorpsePermissions.DEATH_COORDS);
 	}
 
 	private void expire(MinecraftServer srv) {
@@ -576,17 +698,35 @@ public final class CorpseManager {
 
 	/** One line about a corpse, with an [Open] button where it can be opened from afar. */
 	MutableComponent describe(CorpseRecord r, boolean justDied, boolean openButton) {
+		return describe(r, justDied, openButton, false, false);
+	}
+
+	/**
+	 * One line about a corpse, optionally with clickable copy-to-clipboard coordinates, {@code [Coords]},
+	 * {@code [Open]}, and {@code [TP]} buttons.
+	 */
+	public static MutableComponent describe(CorpseRecord r, boolean justDied, boolean openButton, boolean clickableCoords, boolean tpButton) {
 		int stacks = r.items().size();
 		MutableComponent line = Component.literal(justDied ? "Your items are in your corpse at " : "#" + r.id() + "  ").withStyle(ChatFormatting.GRAY)
-				.append(Component.literal(where(r)).withStyle(ChatFormatting.GOLD))
+				.append(CompassTracker.formatCoords(r, clickableCoords))
 				.append(Component.literal(justDied ? "." : "  " + stacks + " stack(s), " + minutes(System.currentTimeMillis() - r.createdMillis()) + " ago")
 						.withStyle(ChatFormatting.GRAY));
 		if (r.state() == CorpseRecord.State.PENDING) {
 			line.append(Component.literal(" (being prepared)").withStyle(ChatFormatting.DARK_GRAY));
-		} else if (openButton) {
-			line.append(Component.literal(" ")).append(Component.literal("[Open]").withStyle(style -> style.withColor(ChatFormatting.AQUA)
-					.withClickEvent(new ClickEvent.RunCommand("/corpse open " + r.id()))
-					.withHoverEvent(new HoverEvent.ShowText(Component.literal("/corpse open " + r.id())))));
+		} else {
+			if (clickableCoords) {
+				line.append(Component.literal(" ")).append(CompassTracker.coordsButton(r));
+			}
+			if (openButton) {
+				line.append(Component.literal(" ")).append(Component.literal("[Open]").withStyle(style -> style.withColor(ChatFormatting.AQUA)
+						.withClickEvent(new ClickEvent.RunCommand("/corpse open " + r.id()))
+						.withHoverEvent(new HoverEvent.ShowText(Component.literal("/corpse open " + r.id())))));
+			}
+			if (tpButton) {
+				line.append(Component.literal(" ")).append(Component.literal("[TP]").withStyle(style -> style.withColor(ChatFormatting.GREEN)
+						.withClickEvent(new ClickEvent.RunCommand("/corpse tp " + r.id()))
+						.withHoverEvent(new HoverEvent.ShowText(Component.literal("/corpse tp " + r.id())))));
+			}
 		}
 		return line;
 	}

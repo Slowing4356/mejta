@@ -2,7 +2,6 @@ package com.mejta.mejtaqol.station;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.stats.Stats;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
@@ -15,7 +14,6 @@ import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.GrindstoneMenu;
 import net.minecraft.world.inventory.LoomMenu;
 import net.minecraft.world.inventory.MenuConstructor;
-import net.minecraft.world.inventory.PlayerEnderChestContainer;
 import net.minecraft.world.inventory.SmithingMenu;
 import net.minecraft.world.inventory.StonecutterMenu;
 
@@ -91,14 +89,9 @@ public final class Stations {
 		return 1;
 	}
 
-	/** Opens the player's own ender chest, as if they had opened an ender chest block. */
+	/** Opens the player's own (possibly expanded) ender chest, as if they had opened an ender chest block. */
 	public static int openEnderChest(ServerPlayer player) {
-		PlayerEnderChestContainer chest = player.getEnderChestInventory();
-		// No ender chest block is involved: forget any block the container was last opened from.
-		chest.setActiveChest(null);
-		player.openMenu(new SimpleMenuProvider((id, inv, p) -> chest.getContainerSize() >= 54
-				? ChestMenu.sixRows(id, inv, chest) : ChestMenu.threeRows(id, inv, chest), Component.translatable("container.enderchest")));
-		player.awardStat(Stats.OPEN_ENDERCHEST);
+		MejtaQoL.enderChests().open(player, null);
 		return 1;
 	}
 

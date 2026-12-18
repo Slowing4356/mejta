@@ -1,14 +1,13 @@
 package com.mejta.mejtacore.api.permission;
 
+import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
 import net.minecraft.server.permissions.PermissionLevel;
 
-import com.mejta.mejtacore.api.rank.Rank;
-
 /**
- * A named server permission backed by Minecraft's built-in operator levels.
+ * A named server permission backed by Minecraft's operator levels and MejtaCore's configurable rank system.
  *
  * <pre>{@code
  * public static final MejtaPermission ALERTS = MejtaPermission.of("myaddon.alerts", PermissionLevel.MODERATORS)
@@ -16,13 +15,11 @@ import com.mejta.mejtacore.api.rank.Rank;
  * }</pre>
  *
  * Declare permissions on the addon definition ({@code AddonDefinition.Builder#permissions}). Server
- * owners can then change the required level of each node in {@code config/mejta/mejtacore.permissions.json}
- * (or the Configuration menu). Check them with {@code MejtaCoreAPI.hasPermission(...)}.
+ * owners can change the required operator level in {@code config/mejta/mejtacore.permissions.json}, grant nodes
+ * by minimum rank in {@code config/mejta/mejtacore.rankperms.json}, or attach nodes directly to ranks in
+ * {@code config/mejta/mejtacore.json}.
  *
  * <p>The node must start with the owning addon's ID followed by a dot, e.g. {@code myaddon.alerts}.
- *
- * <p>A node can also be given to every player from a rank up, whatever their operator level, with
- * {@link #grantedFrom}; server owners change that rank in {@code mejtacore.rankperms.json}.
  */
 public final class MejtaPermission {
 	/** Permission nodes: lowercase letters, digits, {@code _}, {@code -} and {@code .}; max 64 chars. */
@@ -31,13 +28,13 @@ public final class MejtaPermission {
 	private final String node;
 	private final PermissionLevel defaultLevel;
 	private final String description;
-	private final Rank defaultRank;
+	private final String defaultRankId;
 
-	private MejtaPermission(String node, PermissionLevel defaultLevel, String description, Rank defaultRank) {
+	private MejtaPermission(String node, PermissionLevel defaultLevel, String description, String defaultRankId) {
 		this.node = node;
 		this.defaultLevel = defaultLevel;
 		this.description = description;
-		this.defaultRank = defaultRank;
+		this.defaultRankId = defaultRankId;
 	}
 
 	/**
@@ -55,17 +52,24 @@ public final class MejtaPermission {
 
 	/** Returns a copy with the given description (shown in the permissions config). */
 	public MejtaPermission describedAs(String description) {
-		return new MejtaPermission(node, defaultLevel, Objects.requireNonNull(description, "description"), defaultRank);
+		return new MejtaPermission(node, defaultLevel, Objects.requireNonNull(description, "description"), defaultRankId);
 	}
 
 	/**
-	 * Returns a copy that every player of {@code rank} or higher has by default, e.g. a perk command for Bronze and up.
-	 * {@link Rank#MEMBER} or {@code null}: no rank grants it (the default).
+	 * Returns a copy that every player of {@code rankId} or higher has by default (e.g. {@code "basic"}, {@code "plus"},
+	 * {@code "nitro"}). {@code null}, empty, or {@code "off"} means no rank grants it by default.
 	 *
-	 * @since API version 8
+	 * @since API version 9
 	 */
-	public MejtaPermission grantedFrom(Rank rank) {
-		return new MejtaPermission(node, defaultLevel, description, rank == Rank.MEMBER ? null : rank);
+	public MejtaPermission grantedFrom(String rankId) {
+		if (rankId == null) {
+			return new MejtaPermission(node, defaultLevel, description, null);
+		}
+		String clean = rankId.trim().toLowerCase(Locale.ROOT);
+		if (clean.isEmpty() || clean.equals("off")) {
+			return new MejtaPermission(node, defaultLevel, description, null);
+		}
+		return new MejtaPermission(node, defaultLevel, description, clean);
 	}
 
 	public String node() {
@@ -85,9 +89,9 @@ public final class MejtaPermission {
 		return description;
 	}
 
-	/** The lowest rank that has this node by default, or {@code null} if no rank does. @since API version 8 */
-	public Rank defaultRank() {
-		return defaultRank;
+	/** The lowest rank ID that has this node by default, or {@code null} if no rank does. @since API version 9 */
+	public String defaultRankId() {
+		return defaultRankId;
 	}
 
 	@Override

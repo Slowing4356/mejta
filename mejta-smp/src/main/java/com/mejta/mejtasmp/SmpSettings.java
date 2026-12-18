@@ -67,6 +67,10 @@ public final class SmpSettings {
 			.describedAs("How close (in blocks) orbs must be to merge");
 	public static final Setting<Boolean> XP_INSTANT = Setting.bool("xp.instant_pickup", true)
 			.describedAs("A player takes all touching experience at once instead of one orb every few ticks. Mending works as usual");
+	public static final Setting<Boolean> XP_RESPECT_OTHER_CLUMP_MODS = Setting.bool("xp.respect_other_clump_mods", true)
+			.describedAs("Disable MejtaSMP XP clumping automatically when another XP clumping mod (e.g. Clumps) is installed");
+	public static final Setting<Integer> XP_MAX_ORB_VALUE = Setting.integer("xp.max_orb_value", 2500, 1, Short.MAX_VALUE)
+			.describedAs("Maximum experience one merged orb may hold, preventing oversized XP orbs from lagging clients");
 
 	// ---------------------------------------------------------------- drops
 	public static final Setting<Double> DROPS_MERGE_RADIUS = Setting.decimal("drops.merge_radius", 1.5, 0.5, 8.0)
@@ -111,16 +115,23 @@ public final class SmpSettings {
 			.validatedBy(text -> Templates.valid(text, 200))
 			.describedAs("Shown to a player who is refused. & colour codes allowed");
 
+	// ---------------------------------------------------------------- Xaero's Minimap & World Map
+	public static final Setting<Boolean> XAERO_ENABLED = Setting.bool("xaero.enabled", true)
+			.describedAs("Send Xaero's Minimap and World Map server control codes per player based on permissions");
+	public static final Setting<Boolean> XAERO_DEFAULT_FAIRPLAY = Setting.bool("xaero.default_fairplay", true)
+			.describedAs("Lock radar and cave mode for players who do not have radar or cave mode permissions");
+
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(OP_BYPASS,
 					AFK_PROTECTION, AFK_PROTECTION_MOBS, AFK_PROTECTION_NOTICE,
 					SIDEBAR_ENABLED, SIDEBAR_DEFAULT, SIDEBAR_TITLE, TAB_SCORE, LEADERBOARD,
-					XP_CLUMP, XP_CLUMP_RADIUS, XP_INSTANT,
+					XP_CLUMP, XP_CLUMP_RADIUS, XP_INSTANT, XP_RESPECT_OTHER_CLUMP_MODS, XP_MAX_ORB_VALUE,
 					DROPS_MERGE_RADIUS, DROPS_STACK, DROPS_MAX_PILE, DROPS_SHOW_COUNT,
 					INFINITE_TRADING,
 					SLEEP_PERCENTAGE,
 					NETHER_OPEN, END_OPEN, LOCATOR_BAR,
-					ANTIALT, ANTIALT_MAX_ONLINE, ANTIALT_MAX_ACCOUNTS, ANTIALT_MESSAGE)
+					ANTIALT, ANTIALT_MAX_ONLINE, ANTIALT_MAX_ACCOUNTS, ANTIALT_MESSAGE,
+					XAERO_ENABLED, XAERO_DEFAULT_FAIRPLAY)
 			.build();
 
 	private SmpSettings() {

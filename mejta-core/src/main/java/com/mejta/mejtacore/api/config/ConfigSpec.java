@@ -7,6 +7,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.function.Supplier;
+
+import com.google.gson.JsonElement;
 
 /**
  * Schema of a configuration file: its format version, settings and migrations.
@@ -24,11 +27,13 @@ public final class ConfigSpec {
 
 	private final int version;
 	private final Map<String, Setting<?>> settings;
+	private final Map<String, Supplier<JsonElement>> rawSections;
 	private final Map<Integer, ConfigMigration> migrations;
 
 	private ConfigSpec(Builder b) {
 		this.version = b.version;
 		this.settings = Collections.unmodifiableMap(new LinkedHashMap<>(b.settings));
+		this.rawSections = Collections.unmodifiableMap(new LinkedHashMap<>(b.rawSections));
 		this.migrations = Collections.unmodifiableMap(new TreeMap<>(b.migrations));
 	}
 
@@ -54,6 +59,11 @@ public final class ConfigSpec {
 		return settings.get(setting.key()) == setting;
 	}
 
+	/** Structured JSON sections (arrays/objects) declared in this spec. @since API version 9 */
+	public Map<String, Supplier<JsonElement>> rawSections() {
+		return rawSections;
+	}
+
 	/** Migration that upgrades data from {@code fromVersion} to {@code fromVersion + 1}. */
 	public Optional<ConfigMigration> migrationFrom(int fromVersion) {
 		return Optional.ofNullable(migrations.get(fromVersion));
@@ -62,6 +72,7 @@ public final class ConfigSpec {
 	public static final class Builder {
 		private final int version;
 		private final Map<String, Setting<?>> settings = new LinkedHashMap<>();
+		private final Map<String, Supplier<JsonElement>> rawSections = new LinkedHashMap<>();
 		private final Map<Integer, ConfigMigration> migrations = new TreeMap<>();
 
 		private Builder(int version) {
@@ -74,9 +85,23 @@ public final class ConfigSpec {
 		public Builder add(Setting<?>... toAdd) {
 			for (Setting<?> setting : toAdd) {
 				Objects.requireNonNull(setting, "setting");
-				if (settings.putIfAbsent(setting.key(), setting) != null) {
+				if (rawSections.containsKey(setting.key()) || settings.putIfAbsent(setting.key(), setting) != null) {
 					throw new IllegalArgumentException("Duplicate setting key '" + setting.key() + "'");
 				}
+			}
+			return this;
+		}
+
+		/**
+		 * Declares a structured JSON section (such as an array of objects) stored directly in the config file.
+		 *
+		 * @since API version 9
+		 */
+		public Builder rawSection(String key, Supplier<JsonElement> defaultSupplier) {
+			Objects.requireNonNull(key, "key");
+			Objects.requireNonNull(defaultSupplier, "defaultSupplier");
+			if (key.equals(VERSION_KEY) || settings.containsKey(key) || rawSections.putIfAbsent(key, defaultSupplier) != null) {
+				throw new IllegalArgumentException("Invalid or duplicate raw section key '" + key + "'");
 			}
 			return this;
 		}

@@ -58,12 +58,31 @@ public final class QolPermissions {
 			.describedAs("Use /r and /reply");
 	public static final MejtaPermission TELEPORT_BYPASS = MejtaPermission.of("mejtaqol.teleport.bypass", PermissionLevel.MODERATORS)
 			.describedAs("Teleport without waiting, without cooldowns and while in combat (only while op_bypass.enabled is on)");
+	public static final MejtaPermission TELEPORT_WARMUP_SHORT = MejtaPermission.of("mejtaqol.teleport.warmup.short", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Use teleport.warmup_short_seconds instead of teleport.warmup_seconds");
+	public static final MejtaPermission SHULKER_HAND = MejtaPermission.of("mejtaqol.shulker.hand", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Open shulker boxes directly from hand by shift-right-clicking");
+	public static final MejtaPermission HAT = MejtaPermission.of("mejtaqol.hat", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Use /hat to wear the item in your main hand on your head");
+	public static final MejtaPermission SIT = MejtaPermission.of("mejtaqol.sit", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Use /sit to sit down where you are standing");
+	public static final MejtaPermission NICK = MejtaPermission.of("mejtaqol.nick", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Use /nick to set a custom display nickname");
+	public static final MejtaPermission CONDENSE = MejtaPermission.of("mejtaqol.condense", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Use /condense to compact ingots, gems and similar materials into storage blocks");
 	public static final MejtaPermission ADMIN = MejtaPermission.of("mejtaqol.admin", PermissionLevel.ADMINS)
 			.describedAs("Use /mejtaadmin mejtaqol status");
 
 	public static final MejtaPermission[] ALL = {TPA, TPAHERE, HOME, HOMES_EXTRA, HOMES_OTHERS, BACK, SPAWN, SETSPAWN, WARP, WARPS_MANAGE, RTP,
-			ENDERCHEST, WORKBENCH, ANVIL, STONECUTTER, GRINDSTONE, SMITHING, LOOM, CARTOGRAPHY, TRASH, AFK, AFK_KICK_EXEMPT, REPLY,
-			TELEPORT_BYPASS, ADMIN};
+			ENDERCHEST, SHULKER_HAND, WORKBENCH, ANVIL, STONECUTTER, GRINDSTONE, SMITHING, LOOM, CARTOGRAPHY, TRASH,
+			HAT, SIT, NICK, CONDENSE, AFK, AFK_KICK_EXEMPT, REPLY,
+			TELEPORT_BYPASS, TELEPORT_WARMUP_SHORT, ADMIN};
 
 	private QolPermissions() {
 	}

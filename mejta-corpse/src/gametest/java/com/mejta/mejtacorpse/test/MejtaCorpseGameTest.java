@@ -93,6 +93,10 @@ public class MejtaCorpseGameTest {
 		helper.assertTrue(body.isInvulnerable(), Component.literal("body is invulnerable"));
 		helper.assertTrue(level.getEntity(corpse.hitbox()) instanceof Interaction, Component.literal("hitbox is an interaction entity"));
 		helper.assertTrue(!manager.open(other, corpse, false), Component.literal("another player may not open it"));
+		helper.assertTrue(!body.startRiding(other, true, true), Component.literal("corpse body refuses riding (CarryOn immunity)"));
+		helper.assertTrue(!level.getEntity(corpse.hitbox()).startRiding(other, true, true),
+				Component.literal("corpse hitbox refuses riding (CarryOn immunity)"));
+		helper.assertTrue(owner.getLastDeathLocation().isPresent(), Component.literal("recovery compass synced to corpse"));
 
 		// The body wears a display copy of the armour, and nothing else.
 		LivingEntity dressed = (LivingEntity) body;

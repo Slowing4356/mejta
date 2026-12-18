@@ -172,6 +172,16 @@ public class MejtaSmpGameTest {
 		orbs.get(0).playerTouch(player);
 		helper.assertValueEqual(player.totalExperience - before, 21, Component.literal("taken at once"));
 		helper.assertTrue(orbs.get(0).isRemoved(), Component.literal("the orb is gone"));
+
+		// Orbs never merge past xp.max_orb_value.
+		int maxOrb = MejtaSMP.config().get(SmpSettings.XP_MAX_ORB_VALUE);
+		ExperienceOrb bigA = orb(level, spot, maxOrb - 10);
+		ExperienceOrb bigB = orb(level, spot.add(0.5, 0, 0), 50);
+		XpClumps.clump(bigA);
+		List<ExperienceOrb> capped = level.getEntitiesOfClass(ExperienceOrb.class, new AABB(spot, spot).inflate(4), o -> !o.isRemoved());
+		helper.assertValueEqual(capped.size(), 2, Component.literal("orbs never merge past xp.max_orb_value"));
+		bigA.discard();
+		bigB.discard();
 	}
 
 	private static void tradesNeverRunOut(GameTestHelper helper, ServerLevel level, Vec3 spot) {

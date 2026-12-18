@@ -52,7 +52,7 @@ public final class Piles {
 		if (config == null || !(entity.level() instanceof ServerLevel)) {
 			return null;
 		}
-		return eligible(entity, config.get(SmpSettings.DROPS_STACK), config.get(SmpSettings.DROPS_MAX_PILE));
+		return eligible(entity, config.get(SmpSettings.DROPS_STACK), Math.max(1, config.get(SmpSettings.DROPS_MAX_PILE)));
 	}
 
 	/**
@@ -80,7 +80,7 @@ public final class Piles {
 		}
 		double radius = config.get(SmpSettings.DROPS_MERGE_RADIUS);
 		boolean piles = config.get(SmpSettings.DROPS_STACK);
-		int cap = config.get(SmpSettings.DROPS_MAX_PILE);
+		int cap = Math.max(1, config.get(SmpSettings.DROPS_MAX_PILE));
 		if (!eligible(self, piles, cap)) {
 			return true;
 		}
@@ -100,9 +100,7 @@ public final class Piles {
 			ItemEntity to = selfBigger ? self : other;
 			ItemEntity from = selfBigger ? other : self;
 			if (piles) {
-				if (PileMath.fits(total(to), total(from), cap)) {
-					absorb(to, from);
-				}
+				absorb(to, from, cap);
 			} else {
 				topUp(to, from);
 			}
@@ -110,9 +108,14 @@ public final class Piles {
 		return true;
 	}
 
-	/** {@code from}'s whole pile goes into {@code to}; {@code from} is removed empty. */
-	static void absorb(ItemEntity to, ItemEntity from) {
-		int sum = total(to) + total(from);
+	/** {@code from}'s whole pile goes into {@code to} if the merged total stays within {@code cap}; {@code from} is removed empty. */
+	static boolean absorb(ItemEntity to, ItemEntity from, int cap) {
+		int toTotal = total(to);
+		int fromTotal = total(from);
+		if (!PileMath.fits(toTotal, fromTotal, cap)) {
+			return false;
+		}
+		int sum = toTotal + fromTotal;
 		ItemStack prototype = to.getItem().copyWithCount(1);
 		PileMath.Split split = PileMath.split(sum, prototype.getMaxStackSize());
 		keepTimers(to, from);
@@ -121,6 +124,7 @@ public final class Piles {
 		from.discard();
 		to.setItem(prototype.copyWithCount(split.visible()));
 		((PileHolder) to).mejtasmp$setExtra(split.extra());
+		return true;
 	}
 
 	/** Vanilla's merge over a wider distance: fills {@code to}'s stack from {@code from}'s. */

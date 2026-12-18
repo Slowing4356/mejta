@@ -32,6 +32,8 @@ public final class CorpseSettings {
 			.describedAs("The corpse wears the armour it holds, so you can see it (a display copy; taking it from the menu removes it)");
 	public static final Setting<Boolean> DEATH_MESSAGE = Setting.bool("notify.death_message", true)
 			.describedAs("Tell a player where their corpse is when they die");
+	public static final Setting<Boolean> DEATH_COORDS_REQUIRE_PERM = Setting.bool("notify.death_coords_require_perm", true)
+			.describedAs("Require mejtacorpse.deathcoords for clickable copy-to-clipboard death coordinates (off: everyone gets them)");
 	public static final Setting<Boolean> AUDIT_LOOTING = Setting.bool("audit.looting", true)
 			.describedAs("Record in MejtaCore's audit log when someone other than the owner takes items from a corpse");
 	public static final Setting<Integer> BACKUP_PER_PLAYER = Setting.integer("backup.per_player", 10, 0, 100)
@@ -40,10 +42,17 @@ public final class CorpseSettings {
 			.describedAs("Days after which a death backup is deleted (checked when its owner dies or joins). 0 = only newer deaths replace it");
 	public static final Setting<Boolean> BACKUP_NOTIFY_OWNER = Setting.bool("backup.notify_owner", true)
 			.describedAs("Tell a player when staff restore the items of one of their deaths");
+	public static final Setting<Boolean> CARRYON_IMMUNITY = Setting.bool("compat.carryon_immunity", true)
+			.describedAs("Prevent CarryOn and similar pickup mods from picking up, carrying, or moving corpse entities");
+	public static final Setting<Boolean> COMPASS_ENABLED = Setting.bool("compass.enabled", true)
+			.describedAs("Sync vanilla Recovery Compasses to newly created corpses and enable /corpse compass");
+	public static final Setting<Boolean> COMPASS_ACTIONBAR_HUD = Setting.bool("compass.actionbar_hud", true)
+			.describedAs("Show distance and direction to the nearest active corpse in the action bar when holding a Recovery Compass (requires mejtacorpse.compass)");
 
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(ENABLED, PUBLIC_AFTER_MINUTES, OWNER_REMOTE_OPEN, MAX_DISTANCE, EXPIRE_MINUTES, EXPIRE_ACTION, SHOW_SKIN, SHOW_NAME,
-					SHOW_ARMOR, DEATH_MESSAGE, AUDIT_LOOTING, BACKUP_PER_PLAYER, BACKUP_KEEP_DAYS, BACKUP_NOTIFY_OWNER)
+					SHOW_ARMOR, DEATH_MESSAGE, DEATH_COORDS_REQUIRE_PERM, AUDIT_LOOTING, BACKUP_PER_PLAYER, BACKUP_KEEP_DAYS, BACKUP_NOTIFY_OWNER,
+					CARRYON_IMMUNITY, COMPASS_ENABLED, COMPASS_ACTIONBAR_HUD)
 			.build();
 
 	private CorpseSettings() {

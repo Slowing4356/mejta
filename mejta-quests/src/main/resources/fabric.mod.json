@@ -1,0 +1,24 @@
+{
+	"schemaVersion": 1,
+	"id": "mejtaquests",
+	"version": "${version}",
+	"name": "MejtaQuests",
+	"description": "Daily and weekly SMP quests (mining, exploring biomes including Regions Unexplored, cooking Farmer's Delight meals, and hunting mobs) that reward MejtaCrates keys directly with zero economy mod required.",
+	"authors": [
+		"Mejta"
+	],
+	"license": "All-Rights-Reserved",
+	"environment": "*",
+	"entrypoints": {
+		"mejtacore": [
+			"com.mejta.mejtaquests.MejtaQuests"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.1.2",
+		"java": ">=25",
+		"fabric-api": "*",
+		"mejtacore": ">=2.0.0 <3.0.0"
+	}
+}

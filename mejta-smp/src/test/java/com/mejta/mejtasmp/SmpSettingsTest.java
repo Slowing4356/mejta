@@ -21,7 +21,15 @@ class SmpSettingsTest {
 			assertFalse(s.description().isBlank(), s.key());
 			assertTrue(s.key().contains("."), "every key has a group prefix for the settings menu: " + s.key());
 		}
-		assertEquals(25, keys.size(), "a setting was added or removed: update the README's settings table");
+		assertEquals(29, keys.size(), "a setting was added or removed: update the README's settings table");
 		assertTrue(SmpSettings.DROPS_STACK.isExperimental(), "piles bigger than a stack are experimental");
+		assertEquals(true, SmpSettings.XAERO_ENABLED.defaultValue());
+		assertEquals(true, SmpSettings.XAERO_DEFAULT_FAIRPLAY.defaultValue());
+		assertEquals(true, SmpSettings.XP_RESPECT_OTHER_CLUMP_MODS.defaultValue());
+		assertEquals(2500, SmpSettings.XP_MAX_ORB_VALUE.defaultValue());
+		assertTrue(SmpSettings.XP_MAX_ORB_VALUE.isValid(1));
+		assertTrue(SmpSettings.XP_MAX_ORB_VALUE.isValid(32_767));
+		assertFalse(SmpSettings.XP_MAX_ORB_VALUE.isValid(0));
+		assertFalse(SmpSettings.XP_MAX_ORB_VALUE.isValid(32_768));
 	}
 }

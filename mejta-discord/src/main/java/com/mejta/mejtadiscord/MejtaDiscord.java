@@ -8,22 +8,27 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 
+import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
+import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 
 import com.mejta.mejtacore.api.AddonRegistrar;
 import com.mejta.mejtacore.api.MejtaAddon;
@@ -32,10 +37,18 @@ import com.mejta.mejtacore.api.addon.AddonDefinition;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtacore.api.config.ConfigHandle;
+import com.mejta.mejtacore.api.metrics.Metrics;
 import com.mejta.mejtacore.api.notify.Notification;
 import com.mejta.mejtacore.api.notify.Severity;
+import com.mejta.mejtadiscord.alerts.GrimAcBridge;
 import com.mejta.mejtadiscord.net.Bridge;
+import com.mejta.mejtadiscord.net.DiscordRestClient;
 import com.mejta.mejtadiscord.net.GatewayClient;
+import com.mejta.mejtadiscord.net.SlashCommands;
+import com.mejta.mejtadiscord.sync.LinkCommands;
+import com.mejta.mejtadiscord.sync.LinkManager;
+import com.mejta.mejtadiscord.sync.LinkStore;
+import com.mejta.mejtadiscord.sync.RoleSyncService;
 import com.mejta.mejtadiscord.text.Embeds;
 import com.mejta.mejtadiscord.text.Inbound;
 import com.mejta.mejtadiscord.text.Redactor;
@@ -43,11 +56,12 @@ import com.mejta.mejtadiscord.text.Routing;
 import com.mejta.mejtadiscord.text.Sanitizer;
 
 /**
- * MejtaDiscord entrypoint. Sends MejtaCore notifications (MejtaAC alerts) to Discord webhooks and
- * relays chat both ways. It talks to MejtaAC only through MejtaCore's notification service, and to
- * Discord only through webhooks (outgoing) and a read-only gateway connection (incoming chat).
+ * MejtaDiscord v2.0.0 entrypoint. Bridges MejtaCore notifications (MejtaAC) and GrimAC violations to
+ * Discord webhooks, relays two-way chat with avatars/replies/attachments and server events, handles
+ * Discord slash commands ({@code /players}, {@code /tps}, {@code /link}), and syncs Discord roles
+ * and Server Boosters to MejtaCore ranks.
  *
- * <p>Connections live from server start to server stop. With nothing configured it does nothing.
+ * <p>Connections live from server start to server stop. With nothing configured it stays harmless.
  */
 public final class MejtaDiscord implements MejtaAddon {
 	public static final String ID = "mejtadiscord";
@@ -58,15 +72,25 @@ public final class MejtaDiscord implements MejtaAddon {
 
 	/** Settings read once per change, so the notification, gateway and server threads never read the config file. */
 	record Snapshot(boolean enabled, Routing routing, Severity minSeverity, String notifyUsername, String notifyAvatar,
-			boolean chatToDiscord, String chatUsername, String chatAvatar, boolean joinLeave,
+			boolean chatToDiscord, String chatUsername, String chatAvatar, boolean joinLeave, boolean deaths, boolean advancements,
 			boolean chatToMinecraft, String minecraftFormat, int maxLength, int ratePerMinute, int globalPerMinute,
-			List<String> filteredWords) {
+			List<String> filteredWords, boolean slashCommandsEnabled, String applicationId, String chatChannelId,
+			RoleSyncService.SyncConfig syncConfig, GrimAcBridge.Config grimConfig) {
 	}
 
 	private static volatile ConfigHandle config;
 	private static volatile Logger log;
 	private static volatile Snapshot snapshot;
+	private static volatile Redactor redactor;
 	private static volatile Bridge bridge;
+	private static volatile DiscordRestClient restClient;
+	private static volatile SlashCommands slashCommands;
+	private static volatile LinkStore linkStore;
+	private static volatile LinkManager linkManager;
+	private static volatile RoleSyncService roleSync;
+	private static volatile LinkCommands linkCommands;
+	private static volatile GrimAcBridge grimAcBridge;
+	private static volatile Metrics.Registration linkedAccountsGauge;
 	/** Created with the bridge and shut down after it, so no HTTP client threads outlive a server run. */
 	private static volatile HttpClient http;
 	private static volatile MinecraftServer server;
@@ -79,22 +103,61 @@ public final class MejtaDiscord implements MejtaAddon {
 				.name("MejtaDiscord")
 				.version(FabricLoader.getInstance().getModContainer(ID)
 						.map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown"))
-				.description("Anti-cheat alerts to Discord, and chat between Discord and Minecraft")
+				.description("Two-way Discord chat, role/rank sync, slash commands, and anti-cheat alert bridging")
 				.icon("minecraft:bell")
 				.config(DiscordSettings.SPEC)
 				.permissions(DiscordPermissions.ALL)
 				.onInitialize(ctx -> {
 					config = ctx.config().orElseThrow();
 					log = ctx.logger();
+					redactor = new Redactor();
 					snapshot = readSnapshot();
+					linkStore = new LinkStore(MejtaCoreAPI.dataStore(ID));
+					int loadedLinks = linkStore.loadAll();
+					linkManager = new LinkManager(linkStore);
+					roleSync = new RoleSyncService(linkStore, () -> restClient, () -> {
+						Snapshot s = snapshot;
+						return s == null ? null : s.syncConfig();
+					}, () -> server, log, redactor);
+					linkCommands = new LinkCommands(() -> linkManager, () -> roleSync);
+					slashCommands = new SlashCommands(() -> restClient, MejtaDiscord::collectServerStats,
+							() -> linkManager, MejtaDiscord::onAccountLinked, redactor, log,
+							MejtaCoreAPI.metrics().counter(ID, "slash_commands"));
+					grimAcBridge = GrimAcBridge.create(() -> {
+						Snapshot s = snapshot;
+						return s == null ? null : s.grimConfig();
+					}, (webhook, payload, important) -> {
+						Bridge b = bridge;
+						Snapshot s = snapshot;
+						return b != null && s != null && s.enabled() && b.send(webhook, payload, important);
+					}, () -> server, log);
+					linkedAccountsGauge = MejtaCoreAPI.metrics().gauge(ID, "linked_accounts", () -> linkStore.count());
+
 					config.addChangeListener(MejtaDiscord::settingsChanged);
 					MejtaCoreAPI.notifications().registerProvider(NOTIFICATIONS);
 					MejtaCoreAPI.registerServerCommands(ID, MejtaDiscord::adminCommands);
+					linkCommands.registerRootCommands();
 					RELAY.register();
+					ServerPlayConnectionEvents.JOIN.register((handler, sender, srv) -> {
+						ServerPlayer player = handler.getPlayer();
+						LinkManager lm = linkManager;
+						RoleSyncService rs = roleSync;
+						if (lm != null && rs != null) {
+							lm.getLink(player.getUUID()).ifPresent(rec -> {
+								if (!player.getGameProfile().name().equals(rec.mcName())) {
+									LinkStore.LinkRecord updated = rec.withNames(player.getGameProfile().name(), rec.discordName());
+									linkStore.put(updated);
+									rs.syncPlayerAsync(updated);
+								} else {
+									rs.syncPlayerAsync(rec);
+								}
+							});
+						}
+					});
 					ServerLifecycleEvents.SERVER_STARTED.register(MejtaDiscord::serverStarted);
 					ServerLifecycleEvents.SERVER_STOPPING.register(s -> server = null);
 					ServerLifecycleEvents.SERVER_STOPPED.register(s -> stopBridge());
-					log.info("MejtaDiscord initialized");
+					log.info("MejtaDiscord initialized ({} linked account(s) loaded)", loadedLinks);
 				})
 				.build());
 	}
@@ -108,7 +171,20 @@ public final class MejtaDiscord implements MejtaAddon {
 				.proxy(ProxySelector.getDefault())
 				.build();
 		http = client;
-		Bridge b = new Bridge(client, new Redactor(), log, new BridgeEvents(), GATEWAY, 1000);
+		restClient = new DiscordRestClient(client, redactor, log, () -> {
+			ConfigHandle c = config;
+			return c == null ? "" : c.get(DiscordSettings.BOT_TOKEN);
+		});
+		if (slashCommands != null) {
+			slashCommands.start();
+		}
+		if (roleSync != null) {
+			roleSync.start();
+		}
+		if (grimAcBridge != null) {
+			grimAcBridge.tryHook();
+		}
+		Bridge b = new Bridge(client, redactor, log, new BridgeEvents(), GATEWAY, 1000);
 		b.apply(bridgeConfig());
 		bridge = b;
 		String status = String.join("; ", b.statusLines());
@@ -116,11 +192,18 @@ public final class MejtaDiscord implements MejtaAddon {
 	}
 
 	private static void stopBridge() {
+		if (roleSync != null) {
+			roleSync.stop();
+		}
+		if (slashCommands != null) {
+			slashCommands.stop();
+		}
 		Bridge b = bridge;
 		bridge = null;
 		if (b != null) {
 			b.close(Duration.ofSeconds(3)); // gives the last alerts (for example kicks during shutdown) a moment to go out
 		}
+		restClient = null;
 		HttpClient client = http;
 		http = null;
 		if (client != null) {
@@ -135,16 +218,50 @@ public final class MejtaDiscord implements MejtaAddon {
 		if (b != null) {
 			b.apply(bridgeConfig());
 		}
+		if (roleSync != null && server != null) {
+			roleSync.reschedulePeriodic();
+		}
 	}
 
 	private static Snapshot readSnapshot() {
 		ConfigHandle c = config;
-		return new Snapshot(c.get(DiscordSettings.ENABLED), Routing.parse(c.get(DiscordSettings.NOTIFY_ROUTING)),
-				c.get(DiscordSettings.NOTIFY_MIN_SEVERITY), c.get(DiscordSettings.NOTIFY_USERNAME), c.get(DiscordSettings.NOTIFY_AVATAR),
-				c.get(DiscordSettings.CHAT_TO_DISCORD), c.get(DiscordSettings.CHAT_USERNAME), c.get(DiscordSettings.CHAT_AVATAR),
-				c.get(DiscordSettings.CHAT_JOIN_LEAVE), c.get(DiscordSettings.CHAT_TO_MINECRAFT), c.get(DiscordSettings.CHAT_FORMAT),
-				c.get(DiscordSettings.CHAT_MAX_LENGTH), c.get(DiscordSettings.CHAT_RATE), c.get(DiscordSettings.CHAT_GLOBAL_RATE),
-				Sanitizer.words(c.get(DiscordSettings.CHAT_WORD_FILTER)));
+		RoleSyncService.SyncConfig syncCfg = new RoleSyncService.SyncConfig(
+				c.get(DiscordSettings.SYNC_ENABLED),
+				c.get(DiscordSettings.SYNC_GUILD_ID),
+				c.get(DiscordSettings.SYNC_BOOSTER_ROLE_ID),
+				c.get(DiscordSettings.SYNC_BOOSTER_RANK),
+				RoleSyncService.parseMappings(c.get(DiscordSettings.SYNC_ROLE_MAPPINGS)),
+				c.get(DiscordSettings.SYNC_INTERVAL_MINUTES));
+		GrimAcBridge.Config grimCfg = new GrimAcBridge.Config(
+				c.get(DiscordSettings.GRIMAC_ENABLED),
+				c.get(DiscordSettings.GRIMAC_WEBHOOK),
+				c.get(DiscordSettings.GRIMAC_MIN_VL),
+				c.get(DiscordSettings.GRIMAC_COOLDOWN_SECONDS),
+				c.get(DiscordSettings.NOTIFY_USERNAME),
+				c.get(DiscordSettings.NOTIFY_AVATAR));
+		return new Snapshot(
+				c.get(DiscordSettings.ENABLED),
+				Routing.parse(c.get(DiscordSettings.NOTIFY_ROUTING)),
+				c.get(DiscordSettings.NOTIFY_MIN_SEVERITY),
+				c.get(DiscordSettings.NOTIFY_USERNAME),
+				c.get(DiscordSettings.NOTIFY_AVATAR),
+				c.get(DiscordSettings.CHAT_TO_DISCORD),
+				c.get(DiscordSettings.CHAT_USERNAME),
+				c.get(DiscordSettings.CHAT_AVATAR),
+				c.get(DiscordSettings.CHAT_JOIN_LEAVE),
+				c.get(DiscordSettings.CHAT_DEATHS),
+				c.get(DiscordSettings.CHAT_ADVANCEMENTS),
+				c.get(DiscordSettings.CHAT_TO_MINECRAFT),
+				c.get(DiscordSettings.CHAT_FORMAT),
+				c.get(DiscordSettings.CHAT_MAX_LENGTH),
+				c.get(DiscordSettings.CHAT_RATE),
+				c.get(DiscordSettings.CHAT_GLOBAL_RATE),
+				Sanitizer.words(c.get(DiscordSettings.CHAT_WORD_FILTER)),
+				c.get(DiscordSettings.SLASH_COMMANDS_ENABLED),
+				c.get(DiscordSettings.BOT_APPLICATION_ID),
+				c.get(DiscordSettings.CHAT_CHANNEL),
+				syncCfg,
+				grimCfg);
 	}
 
 	private static Bridge.Config bridgeConfig() {
@@ -156,7 +273,93 @@ public final class MejtaDiscord implements MejtaAddon {
 		// The chat webhook is passed even when chat.to_discord is off, so it is still redacted from logs.
 		return new Bridge.Config(c.get(DiscordSettings.ENABLED), webhooks, c.get(DiscordSettings.CHAT_WEBHOOK),
 				c.get(DiscordSettings.CHAT_TO_DISCORD), c.get(DiscordSettings.CHAT_TO_MINECRAFT), c.get(DiscordSettings.BOT_TOKEN),
-				c.get(DiscordSettings.CHAT_CHANNEL), c.get(DiscordSettings.MAX_ATTEMPTS), c.get(DiscordSettings.QUEUE_SIZE));
+				c.get(DiscordSettings.CHAT_CHANNEL), c.get(DiscordSettings.MAX_ATTEMPTS), c.get(DiscordSettings.QUEUE_SIZE),
+				c.get(DiscordSettings.SLASH_COMMANDS_ENABLED), c.get(DiscordSettings.SYNC_ENABLED));
+	}
+
+	// ---------------------------------------------------------------- cross-component hooks
+
+	/** Called by {@link com.mejta.mejtadiscord.mixin.PlayerAdvancementsMixin} on the server thread. */
+	public static void onAdvancement(ServerPlayer player, DisplayInfo display) {
+		RELAY.onAdvancement(player, display);
+	}
+
+	/** Handles {@code !link <CODE>} sent in the bridged Discord chat channel. */
+	static void handleChatLink(String discordId, String discordName, String code) {
+		LinkManager lm = linkManager;
+		if (lm == null) {
+			return;
+		}
+		LinkManager.LinkResult result = lm.completeLink(code, discordId, discordName);
+		if (result.success() && result.record() != null) {
+			onAccountLinked(result.record());
+		}
+		Snapshot s = snapshot;
+		DiscordRestClient rest = restClient;
+		if (rest != null && s != null && !s.chatChannelId().isEmpty()) {
+			// Reply off the gateway thread so we never block WebSocket dispatch.
+			Thread reply = new Thread(() -> rest.sendChannelMessage(s.chatChannelId(), result.message()), "MejtaDiscord-LinkReply");
+			reply.setDaemon(true);
+			reply.start();
+		}
+	}
+
+	private static void onAccountLinked(LinkStore.LinkRecord record) {
+		MejtaCoreAPI.audit().record(AuditEntry.builder(ID, "discord.link")
+				.actor(com.mejta.mejtacore.api.audit.AuditActor.player(record.mcName(), record.mcUuid()))
+				.target(record.discordId())
+				.outcome(AuditOutcome.SUCCESS)
+				.build());
+		MinecraftServer srv = server;
+		if (srv != null) {
+			srv.execute(() -> {
+				ServerPlayer player = srv.getPlayerList().getPlayer(record.mcUuid());
+				if (player != null) {
+					String who = record.discordName().isEmpty() ? record.discordId() : record.discordName();
+					player.sendSystemMessage(Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE)
+							.append(Component.literal("Successfully linked to Discord user ").withStyle(ChatFormatting.GREEN))
+							.append(Component.literal(who).withStyle(ChatFormatting.WHITE))
+							.append(Component.literal("!").withStyle(ChatFormatting.GREEN)));
+				}
+			});
+		}
+		if (roleSync != null) {
+			roleSync.syncPlayerAsync(record);
+		}
+	}
+
+	private static SlashCommands.ServerStats collectServerStats() {
+		MinecraftServer srv = server;
+		if (srv == null) {
+			return null;
+		}
+		try {
+			return srv.submit(() -> {
+				List<String> visible = MejtaCoreAPI.presence().publiclyOnline(srv).stream()
+						.map(p -> p.getGameProfile().name())
+						.sorted(String.CASE_INSENSITIVE_ORDER)
+						.toList();
+				long avgNanos = srv.getAverageTickTimeNanos();
+				Runtime rt = Runtime.getRuntime();
+				long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L);
+				long maxMb = rt.maxMemory() / (1024L * 1024L);
+				return new SlashCommands.ServerStats(visible, srv.getMaxPlayers(),
+						computeTps(avgNanos), computeMspt(avgNanos), usedMb, maxMb);
+			}).get(3, TimeUnit.SECONDS);
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	/** Converts Minecraft's average tick duration in nanoseconds to MSPT. */
+	public static double computeMspt(long averageTickTimeNanos) {
+		return averageTickTimeNanos <= 0L ? 0.0 : averageTickTimeNanos / 1_000_000.0;
+	}
+
+	/** Converts Minecraft's average tick duration in nanoseconds to live TPS (capped at 20.0). */
+	public static double computeTps(long averageTickTimeNanos) {
+		double mspt = computeMspt(averageTickTimeNanos);
+		return mspt <= 0.0 ? 20.0 : Math.min(20.0, 1000.0 / mspt);
 	}
 
 	/** Runs on MejtaDiscord's threads. Problems reach admins in game and in the log, never in Discord itself. */
@@ -187,6 +390,40 @@ public final class MejtaDiscord implements MejtaAddon {
 						+ ". Fix the setting, then run /mejtaadmin " + ID + " reconnect.");
 			}
 		}
+
+		@Override
+		public void gatewayReady(String botUserId, String learnedAppId) {
+			Snapshot s = snapshot;
+			SlashCommands sc = slashCommands;
+			if (s == null || sc == null || !s.enabled() || !s.slashCommandsEnabled()) {
+				return;
+			}
+			String appId = !s.applicationId().isEmpty() ? s.applicationId() : learnedAppId;
+			if (!appId.isEmpty()) {
+				sc.registerCommandsAsync(appId, s.syncConfig().guildId());
+			}
+		}
+
+		@Override
+		public void interaction(JsonObject interaction) {
+			Snapshot s = snapshot;
+			SlashCommands sc = slashCommands;
+			if (s != null && sc != null && s.enabled() && s.slashCommandsEnabled()) {
+				sc.handleInteractionAsync(interaction);
+			}
+		}
+
+		@Override
+		public void guildMemberUpdate(JsonObject memberJson) {
+			RoleSyncService rs = roleSync;
+			if (rs == null || memberJson == null) {
+				return;
+			}
+			String guildId = memberJson.has("guild_id") && memberJson.get("guild_id").isJsonPrimitive()
+					? memberJson.get("guild_id").getAsString() : "";
+			DiscordRestClient.GuildMember.fromJson(memberJson, "")
+					.ifPresent(member -> rs.onGuildMemberUpdate(guildId, member));
+		}
 	}
 
 	private static void warnAdmins(String title, String message) {
@@ -214,6 +451,9 @@ public final class MejtaDiscord implements MejtaAddon {
 				.then(Commands.literal("reconnect")
 						.requires(MejtaCoreAPI.requires(DiscordPermissions.ADMIN))
 						.executes(MejtaDiscord::reconnect));
+		if (linkCommands != null) {
+			linkCommands.registerAdminSubcommands(root);
+		}
 	}
 
 	private static int status(CommandContext<CommandSourceStack> ctx) {
@@ -222,6 +462,16 @@ public final class MejtaDiscord implements MejtaAddon {
 		ctx.getSource().sendSystemMessage(Component.literal("MejtaDiscord:").withStyle(ChatFormatting.GOLD));
 		for (String line : lines) {
 			ctx.getSource().sendSystemMessage(Component.literal(" " + line).withStyle(ChatFormatting.GRAY));
+		}
+		Snapshot s = snapshot;
+		if (s != null && linkStore != null) {
+			ctx.getSource().sendSystemMessage(Component.literal(" Role sync: "
+					+ (s.syncConfig().isActive() ? "active" : s.syncConfig().enabled() ? "needs sync.guild_id" : "off")
+					+ ", " + linkStore.count() + " linked account(s)").withStyle(ChatFormatting.GRAY));
+		}
+		if (grimAcBridge != null) {
+			ctx.getSource().sendSystemMessage(Component.literal(" GrimAC bridge: "
+					+ (grimAcBridge.isHooked() ? "hooked" : "not detected")).withStyle(ChatFormatting.GRAY));
 		}
 		return lines.size();
 	}

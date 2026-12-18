@@ -307,4 +307,66 @@ class GatewayClientTest {
 		assertTrue(ms < 1000, "close took " + ms + " ms");
 		assertEquals(GatewayClient.State.STOPPED, client.state());
 	}
+
+	@Test
+	void dispatchesApplicationIdInteractionsAndGuildMemberUpdates() throws Exception {
+		List<String> events = new CopyOnWriteArrayList<>();
+		Redactor redactor = new Redactor();
+		redactor.setSecrets(List.of(TOKEN));
+		GatewayClient extended = new GatewayClient(gateway.uri(), TOKEN, GatewayClient.SYNC_INTENTS, HttpClient.newHttpClient(),
+				redactor, LOG, new GatewayClient.Handler() {
+					@Override
+					public void onMessage(JsonObject message) {
+					}
+
+					@Override
+					public void onReady(String botUserId, String appId) {
+						events.add("ready:" + botUserId + ":" + appId);
+					}
+
+					@Override
+					public void onInteraction(JsonObject interaction) {
+						events.add("interaction:" + interaction.get("id").getAsString());
+					}
+
+					@Override
+					public void onGuildMemberUpdate(JsonObject member) {
+						events.add("member:" + member.get("guild_id").getAsString());
+					}
+				}, 10, GatewayClient.HANDSHAKE_TIMEOUT_MS);
+		assertNotNull(gateway.next(WAIT)); // consume default client's connection
+		client.close();
+		try {
+			extended.start();
+			FakeGateway.Conn conn = gateway.next(WAIT);
+			assertNotNull(conn);
+			conn.hello(45_000);
+			JsonObject identify = conn.expect(2, WAIT);
+			assertEquals(GatewayClient.SYNC_INTENTS, identify.getAsJsonObject("d").get("intents").getAsInt());
+
+			JsonObject d = new JsonObject();
+			d.addProperty("session_id", "sess-ext");
+			JsonObject user = new JsonObject();
+			user.addProperty("id", "42");
+			d.add("user", user);
+			JsonObject app = new JsonObject();
+			app.addProperty("id", "555555555555");
+			d.add("application", app);
+			conn.dispatch("READY", 1, d);
+			assertTrue(waitFor(() -> events.contains("ready:42:555555555555")));
+			assertEquals("555555555555", extended.applicationId());
+
+			JsonObject inter = new JsonObject();
+			inter.addProperty("id", "int-1");
+			conn.dispatch("INTERACTION_CREATE", 2, inter);
+			assertTrue(waitFor(() -> events.contains("interaction:int-1")));
+
+			JsonObject member = new JsonObject();
+			member.addProperty("guild_id", "777777777777");
+			conn.dispatch("GUILD_MEMBER_UPDATE", 3, member);
+			assertTrue(waitFor(() -> events.contains("member:777777777777")));
+		} finally {
+			extended.close();
+		}
+	}
 }

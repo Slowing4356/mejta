@@ -3,6 +3,7 @@ package com.mejta.mejtaqol.teleport;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -108,7 +109,7 @@ public final class Teleports {
 			return Optional.of(Msg.error("You are in combat. You can teleport again in " + Durations.format(combat) + "."));
 		}
 		if (feature.cooldown() != null) {
-			int cooldown = QolSettings.forRank(config, feature.cooldown(), player.getUUID());
+			int cooldown = QolSettings.cooldownSeconds(config, feature.cooldown(), player);
 			long wait = cooldowns.remaining(player.getUUID(), feature.id(), cooldown, now);
 			if (wait > 0) {
 				return Optional.of(Msg.error("You can use /" + feature.id() + " again in " + Durations.format(wait) + "."));
@@ -138,7 +139,7 @@ public final class Teleports {
 			player.sendSystemMessage(dimension.get());
 			return false;
 		}
-		int warmup = bypasses(player) ? 0 : config.get(QolSettings.WARMUP_SECONDS);
+		int warmup = warmupSeconds(player);
 		Pending replaced = pending.remove(player.getUUID());
 		if (replaced != null) {
 			player.sendSystemMessage(Msg.info("Your earlier teleport was replaced."));
@@ -152,6 +153,34 @@ public final class Teleports {
 		player.sendSystemMessage(Msg.info("Teleporting to ").append(label.copy().withStyle(ChatFormatting.GOLD))
 				.append(Msg.info(" in " + warmup + " s." + (config.get(QolSettings.CANCEL_ON_MOVE) ? " Don't move." : ""))));
 		return true;
+	}
+
+	/** Effective teleport warmup in seconds for {@code player}. */
+	public int warmupSeconds(ServerPlayer player) {
+		int base = config.get(QolSettings.WARMUP_SECONDS);
+		int shortWarmup = config.get(QolSettings.WARMUP_SHORT_SECONDS);
+		boolean hasShort = MejtaCoreAPI.hasPermission(player, QolPermissions.TELEPORT_WARMUP_SHORT);
+		OptionalInt explicit = MejtaCoreAPI.permissions().findInt(player.getUUID(), "mejtaqol.teleport.warmup").isPresent()
+				? OptionalInt.of(MejtaCoreAPI.permissions().getMinInt(player, "mejtaqol.teleport.warmup", base))
+				: OptionalInt.empty();
+		return resolveWarmup(bypasses(player), base, shortWarmup, hasShort, explicit);
+	}
+
+	/**
+	 * Pure warmup resolution: bypass or disabled default (0) -> 0; else explicit {@code mejtaqol.teleport.warmup.<n>};
+	 * else {@code shortWarmup} if {@code mejtaqol.teleport.warmup.short}; else {@code defaultWarmup}.
+	 */
+	public static int resolveWarmup(boolean bypass, int defaultWarmup, int shortWarmup, boolean hasShortPerm, OptionalInt explicitWarmup) {
+		if (bypass || defaultWarmup <= 0) {
+			return 0;
+		}
+		if (explicitWarmup != null && explicitWarmup.isPresent()) {
+			return Math.clamp(explicitWarmup.getAsInt(), 0, 60);
+		}
+		if (hasShortPerm) {
+			return Math.clamp(shortWarmup, 0, 60);
+		}
+		return Math.clamp(defaultWarmup, 0, 60);
 	}
 
 	/** Whether the player has a teleport waiting. */

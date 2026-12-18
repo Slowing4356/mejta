@@ -17,8 +17,14 @@ public final class CorpsePermissions {
 			.describedAs("List players' death backups and give a backup's items back to its owner once its corpse is gone (audited; each backup once)");
 	public static final MejtaPermission RESTORE_SELF = MejtaPermission.of("mejtacorpse.restore.self", PermissionLevel.OWNERS)
 			.describedAs("Restore your own death backups too (with mejtacorpse.restore)");
+	public static final MejtaPermission DEATH_COORDS = MejtaPermission.of("mejtacorpse.deathcoords", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Receive clickable copy-to-clipboard coordinates in death messages and /corpse");
+	public static final MejtaPermission COMPASS = MejtaPermission.of("mejtacorpse.compass", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Track your active corpses with a Recovery Compass HUD and /corpse compass");
 
-	public static final MejtaPermission[] ALL = {USE, OPEN_ANY, ADMIN, RESTORE, RESTORE_SELF};
+	public static final MejtaPermission[] ALL = {USE, OPEN_ANY, ADMIN, RESTORE, RESTORE_SELF, DEATH_COORDS, COMPASS};
 
 	private CorpsePermissions() {
 	}

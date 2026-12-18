@@ -11,29 +11,56 @@ import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.NonNullList;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.PlayerChatMessage;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
+import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.storage.DataStore;
 import com.mejta.mejtaqol.MejtaQoL;
 import com.mejta.mejtaqol.QolSettings;
+import com.mejta.mejtaqol.cosmetic.CondenseCommand;
+import com.mejta.mejtaqol.cosmetic.CondenseRecipes;
+import com.mejta.mejtaqol.cosmetic.HatCommand;
+import com.mejta.mejtaqol.cosmetic.NickCommand;
+import com.mejta.mejtaqol.cosmetic.SitManager;
+import com.mejta.mejtaqol.enderchest.EnderChestManager;
+import com.mejta.mejtaqol.enderchest.EnderChestStorage;
+import com.mejta.mejtaqol.enderchest.ExpandedEnderChest;
+import com.mejta.mejtaqol.enderchest.ExpandedEnderChestMenu;
 import com.mejta.mejtaqol.home.HomeCommands;
 import com.mejta.mejtaqol.location.Location;
 import com.mejta.mejtaqol.mixin.MsgCommandInvoker;
 import com.mejta.mejtaqol.rtp.RandomTeleport;
+import com.mejta.mejtaqol.shulker.ShulkerMenu;
 import com.mejta.mejtaqol.spawn.SpawnCommands;
 import com.mejta.mejtaqol.station.Stations;
 import com.mejta.mejtaqol.teleport.Features;
@@ -73,9 +100,19 @@ public class MejtaQolGameTest {
 			portableCraftingReturnsItems(helper, level, a);
 			spawn(helper, server, a);
 			featureSwitch(helper, config, a);
+			hatCommand(helper, level, a);
+			sitCommand(helper, level, server, a);
+			nickCommand(helper, server, a);
+			condenseCommand(helper, a);
+			expandedEnderChest(helper, server, a);
+			portableShulkerBox(helper, a);
+			perRankPermissionsAndWarmup(helper, server, config, a);
 		} finally {
 			config.set(QolSettings.WARMUP_SECONDS, warmup);
 			config.set(QolSettings.HOMES_ENABLED, true);
+			MejtaCoreAPI.ranks().clearRank(server, AuditActor.server("gametest"), A_ID, "qol_a");
+			MejtaCoreAPI.chat().setNickname(server, A_ID, null);
+			MejtaQoL.sit().discardAll();
 			for (UUID id : List.of(A_ID, B_ID)) {
 				List.copyOf(MejtaQoL.homes().book(id).all().keySet()).forEach(name -> MejtaQoL.homes().book(id).delete(name));
 				MejtaQoL.homes().save(id);
@@ -89,7 +126,7 @@ public class MejtaQolGameTest {
 	private static void commandsAreRegistered(GameTestHelper helper, MinecraftServer server) {
 		for (String name : List.of("tpa", "tpahere", "tpaccept", "tpdeny", "tpacancel", "tptoggle", "sethome", "home", "delhome", "homes",
 				"back", "spawn", "setspawn", "warp", "warps", "setwarp", "delwarp", "rtp", "enderchest", "ec", "workbench", "craft", "anvil",
-				"stonecutter", "grindstone", "smithing", "loom", "cartography", "trash", "afk", "r", "reply", "qol")) {
+				"stonecutter", "grindstone", "smithing", "loom", "cartography", "trash", "hat", "sit", "nick", "condense", "afk", "r", "reply", "qol")) {
 			helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild(name) != null, Component.literal("/" + name + " is registered"));
 		}
 	}
@@ -238,6 +275,195 @@ public class MejtaQolGameTest {
 		config.set(QolSettings.HOMES_ENABLED, false);
 		helper.assertTrue(!Cmds.available(Features.HOME).test(a.createCommandSourceStack()), Component.literal("/home gone when switched off"));
 		config.set(QolSettings.HOMES_ENABLED, true);
+	}
+
+	private static void hatCommand(GameTestHelper helper, ServerLevel level, ServerPlayer a) {
+		a.getInventory().clearContent();
+		a.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
+		helper.assertValueEqual(HatCommand.execute(a), 0, Component.literal("/hat refused with empty hand"));
+
+		a.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.GLASS));
+		helper.assertValueEqual(HatCommand.execute(a), 1, Component.literal("/hat equips main hand item"));
+		helper.assertTrue(a.getItemBySlot(EquipmentSlot.HEAD).is(Items.GLASS), Component.literal("glass is on head"));
+		helper.assertTrue(a.getMainHandItem().isEmpty(), Component.literal("hand is now empty"));
+
+		a.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_HELMET));
+		helper.assertValueEqual(HatCommand.execute(a), 1, Component.literal("/hat swaps existing helmet"));
+		helper.assertTrue(a.getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET), Component.literal("diamond helmet on head"));
+		helper.assertTrue(a.getMainHandItem().is(Items.GLASS), Component.literal("glass returned to main hand"));
+
+		// Curse of Binding helmet cannot be removed with /hat
+		ItemStack cursed = new ItemStack(Items.IRON_HELMET);
+		Holder<Enchantment> binding = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.BINDING_CURSE);
+		cursed.enchant(binding, 1);
+		a.setItemSlot(EquipmentSlot.HEAD, cursed);
+		a.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CARVED_PUMPKIN));
+		helper.assertValueEqual(HatCommand.execute(a), 0, Component.literal("/hat refuses Curse of Binding helmet"));
+		helper.assertTrue(a.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), Component.literal("cursed helmet stayed on"));
+
+		a.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
+		a.getInventory().clearContent();
+	}
+
+	private static void sitCommand(GameTestHelper helper, ServerLevel level, MinecraftServer server, ServerPlayer a) {
+		a.stopRiding();
+		a.setOnGround(false);
+		helper.assertValueEqual(MejtaQoL.sit().sit(a), 0, Component.literal("/sit refused in mid-air"));
+
+		// Fabric's FakePlayer overrides startRiding() -> false; verify SitManager cleans up seat on refusal
+		a.setOnGround(true);
+		helper.assertValueEqual(MejtaQoL.sit().sit(a), 0, Component.literal("FakePlayer startRiding returns false cleanly"));
+		helper.assertValueEqual(MejtaQoL.sit().activeCount(), 0, Component.literal("no leaked seat after failed mount"));
+
+		// Verify the actual marker ArmorStand seat mounts a real living entity and is cleaned up on dismount tick
+		Vec3 pos = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(2, 2, 2)));
+		ArmorStand seat = SitManager.createSeat(level, pos.x, pos.y - 0.1, pos.z, 0f);
+		helper.assertTrue(level.addFreshEntity(seat), Component.literal("seat spawns in level"));
+		helper.assertTrue(SitManager.isSeat(seat) && seat.isInvisible() && seat.isNoGravity() && seat.isInvulnerable()
+				&& seat.isSilent() && seat.isMarker(), Component.literal("seat flags configured"));
+
+		Villager rider = helper.spawn(EntityType.VILLAGER, new BlockPos(2, 2, 2));
+		helper.assertTrue(rider.startRiding(seat, true, true), Component.literal("living entity mounts marker ArmorStand seat"));
+		MejtaQoL.sit().trackSeat(rider.getUUID(), seat);
+		helper.assertValueEqual(MejtaQoL.sit().activeCount(), 1, Component.literal("active seat tracked"));
+
+		rider.stopRiding();
+		MejtaQoL.sit().tick(server);
+		helper.assertTrue(seat.isRemoved(), Component.literal("seat discarded after dismount tick"));
+		helper.assertValueEqual(MejtaQoL.sit().activeCount(), 0, Component.literal("no active seats remain"));
+		rider.discard();
+	}
+
+	private static void nickCommand(GameTestHelper helper, MinecraftServer server, ServerPlayer a) {
+		helper.assertValueEqual(NickCommand.set(a, "Bad\nNick"), 0, Component.literal("newline rejected"));
+		helper.assertValueEqual(NickCommand.set(a, "TestHero"), 1, Component.literal("/nick sets plain nickname"));
+		helper.assertTrue(MejtaCoreAPI.chat().nickname(A_ID).equals(Optional.of("TestHero")), Component.literal("nickname stored in MejtaCore"));
+		helper.assertValueEqual(NickCommand.set(a, "off"), 1, Component.literal("/nick off clears nickname"));
+		helper.assertTrue(MejtaCoreAPI.chat().nickname(A_ID).isEmpty(), Component.literal("nickname cleared"));
+	}
+
+	private static void condenseCommand(GameTestHelper helper, ServerPlayer a) {
+		// Verify every recipe ID maps to a real non-air Minecraft item
+		for (CondenseRecipes.Recipe r : CondenseRecipes.ALL) {
+			Item in = BuiltInRegistries.ITEM.getValue(Identifier.parse(r.inputId()));
+			Item out = BuiltInRegistries.ITEM.getValue(Identifier.parse(r.outputId()));
+			helper.assertTrue(in != Items.AIR, Component.literal("valid input item: " + r.inputId()));
+			helper.assertTrue(out != Items.AIR, Component.literal("valid output item: " + r.outputId()));
+		}
+
+		a.getInventory().clearContent();
+		a.getInventory().setItem(0, new ItemStack(Items.IRON_INGOT, 20));
+		a.getInventory().setItem(1, new ItemStack(Items.AMETHYST_SHARD, 5));
+		ItemStack renamedGold = new ItemStack(Items.GOLD_INGOT, 9);
+		renamedGold.set(DataComponents.CUSTOM_NAME, Component.literal("Lucky Gold"));
+		a.getInventory().setItem(2, renamedGold);
+
+		int blocks = CondenseCommand.execute(a);
+		helper.assertValueEqual(blocks, 3, Component.literal("/condense created 2 iron blocks + 1 amethyst block"));
+		helper.assertValueEqual(a.getInventory().countItem(Items.IRON_BLOCK), 2, Component.literal("2 iron blocks"));
+		helper.assertValueEqual(a.getInventory().countItem(Items.IRON_INGOT), 2, Component.literal("2 leftover iron ingots"));
+		helper.assertValueEqual(a.getInventory().countItem(Items.AMETHYST_BLOCK), 1, Component.literal("1 amethyst block"));
+		helper.assertValueEqual(a.getInventory().countItem(Items.AMETHYST_SHARD), 1, Component.literal("1 leftover amethyst shard"));
+		helper.assertValueEqual(a.getInventory().countItem(Items.GOLD_INGOT), 9, Component.literal("renamed gold ingots untouched"));
+		helper.assertValueEqual(a.getInventory().countItem(Items.GOLD_BLOCK), 0, Component.literal("no gold blocks from renamed ingots"));
+		a.getInventory().clearContent();
+	}
+
+	private static void expandedEnderChest(GameTestHelper helper, MinecraftServer server, ServerPlayer a) {
+		a.getInventory().clearContent();
+		a.getEnderChestInventory().clearContent();
+		EnderChestStorage storage = MejtaQoL.enderChests().storage();
+
+		// Put an item in extra row 6 (extra index 26 -> global slot 53) and verify compressed NBT persistence
+		NonNullList<ItemStack> extra = storage.load(server.registryAccess(), A_ID);
+		extra.set(26, new ItemStack(Items.NETHERITE_INGOT, 4));
+		storage.saveAndUnload(server.registryAccess(), A_ID);
+
+		NonNullList<ItemStack> reloaded = storage.load(server.registryAccess(), A_ID);
+		helper.assertTrue(reloaded.get(26).is(Items.NETHERITE_INGOT) && reloaded.get(26).getCount() == 4,
+				Component.literal("extra ender chest slot 53 survived NBT round-trip"));
+
+		// Rank downgrade scenario: player has free rank (3 permitted rows) but item in row 6
+		int permitted = EnderChestManager.permittedRows(a);
+		helper.assertValueEqual(permitted, 3, Component.literal("free rank has 3 permitted rows"));
+		int effective = ExpandedEnderChest.effectiveRows(permitted, ExpandedEnderChest.highestOccupiedExtraRow(reloaded));
+		helper.assertValueEqual(effective, 6, Component.literal("downgraded chest expands to row 6"));
+
+		ExpandedEnderChest.CombinedContainer combined = new ExpandedEnderChest.CombinedContainer(
+				a.getEnderChestInventory(), reloaded, effective, () -> storage.save(server.registryAccess(), A_ID));
+		ExpandedEnderChestMenu menu = new ExpandedEnderChestMenu(1, a.getInventory(), combined, effective, permitted,
+				() -> storage.save(server.registryAccess(), A_ID));
+
+		helper.assertTrue(!menu.isReadOnlySlot(26), Component.literal("slot 26 is writable"));
+		helper.assertTrue(menu.isReadOnlySlot(27), Component.literal("slot 27 is withdraw-only"));
+		helper.assertTrue(!menu.getSlot(53).mayPlace(new ItemStack(Items.DIAMOND)), Component.literal("cannot place into read-only slot"));
+
+		// Withdraw from read-only slot 53 via shift-click succeeds
+		menu.quickMoveStack(a, 53);
+		helper.assertValueEqual(a.getInventory().countItem(Items.NETHERITE_INGOT), 4, Component.literal("withdrew item from read-only slot"));
+		helper.assertTrue(reloaded.get(26).isEmpty(), Component.literal("extra slot 53 now empty"));
+
+		menu.removed(a);
+		a.getInventory().clearContent();
+		a.getEnderChestInventory().clearContent();
+		storage.saveAndUnload(server.registryAccess(), A_ID);
+	}
+
+	private static void portableShulkerBox(GameTestHelper helper, ServerPlayer a) {
+		a.getInventory().clearContent();
+		ItemStack shulker = new ItemStack(Items.SHULKER_BOX);
+		ItemStack otherShulker = new ItemStack(Items.BLUE_SHULKER_BOX);
+		a.getInventory().setItem(0, shulker);
+		a.getInventory().setItem(1, otherShulker);
+
+		ShulkerMenu menu = new ShulkerMenu(1, a.getInventory(), 0, shulker);
+		helper.assertTrue(menu.stillValid(a), Component.literal("shulker menu valid while holding locked stack"));
+		helper.assertValueEqual(menu.lockedMenuSlot(), 54, Component.literal("hotbar 0 maps to menu slot 54"));
+		helper.assertTrue(!menu.getSlot(54).mayPickup(a), Component.literal("locked slot refuses pickup"));
+		helper.assertTrue(!menu.getSlot(54).mayPlace(new ItemStack(Items.STONE)), Component.literal("locked slot refuses placement"));
+		helper.assertTrue(!menu.getSlot(0).mayPlace(otherShulker), Component.literal("shulker refuses nested shulker"));
+
+		// Attempting to swap or throw the locked shulker slot is ignored
+		menu.clicked(54, 0, ContainerInput.THROW, a);
+		menu.clicked(0, 0, ContainerInput.SWAP, a);
+		helper.assertTrue(a.getInventory().getItem(0) == shulker, Component.literal("locked shulker stayed in hotbar slot 0"));
+
+		// Placing items into shulker immediately persists to DataComponents.CONTAINER
+		menu.getSlot(0).set(new ItemStack(Items.EMERALD, 5));
+		menu.removed(a);
+
+		ItemContainerContents saved = shulker.get(DataComponents.CONTAINER);
+		helper.assertTrue(saved != null, Component.literal("shulker DataComponents.CONTAINER written"));
+		NonNullList<ItemStack> readBack = NonNullList.withSize(27, ItemStack.EMPTY);
+		saved.copyInto(readBack);
+		helper.assertTrue(readBack.get(0).is(Items.EMERALD) && readBack.get(0).getCount() == 5,
+				Component.literal("5 emeralds saved into shulker box item"));
+		a.getInventory().clearContent();
+	}
+
+	private static void perRankPermissionsAndWarmup(GameTestHelper helper, MinecraftServer server, ConfigHandle config, ServerPlayer a) {
+		AuditActor actor = AuditActor.server("gametest");
+		config.set(QolSettings.WARMUP_SECONDS, 3);
+		try {
+			MejtaCoreAPI.ranks().clearRank(server, actor, A_ID, "qol_a");
+			helper.assertValueEqual(MejtaQoL.teleports().warmupSeconds(a), 3, Component.literal("free warmup = 3s"));
+			helper.assertValueEqual(HomeCommands.maxHomes(a), 3, Component.literal("free homes = 3"));
+			helper.assertValueEqual(QolSettings.cooldownSeconds(config, QolSettings.RTP_COOLDOWN, a), 300, Component.literal("free rtp cooldown = 300s"));
+
+			MejtaCoreAPI.ranks().setRank(server, actor, A_ID, "qol_a", "plus", "gametest");
+			helper.assertValueEqual(MejtaQoL.teleports().warmupSeconds(a), 1, Component.literal("plus warmup = 1s"));
+			helper.assertValueEqual(HomeCommands.maxHomes(a), 6, Component.literal("plus homes = 6"));
+			helper.assertValueEqual(EnderChestManager.permittedRows(a), 5, Component.literal("plus ender chest rows = 5"));
+
+			MejtaCoreAPI.ranks().setRank(server, actor, A_ID, "qol_a", "nitro", "gametest");
+			helper.assertValueEqual(MejtaQoL.teleports().warmupSeconds(a), 0, Component.literal("nitro warmup = 0s"));
+			helper.assertValueEqual(HomeCommands.maxHomes(a), 8, Component.literal("nitro homes = 8"));
+			helper.assertValueEqual(QolSettings.cooldownSeconds(config, QolSettings.RTP_COOLDOWN, a), 120, Component.literal("nitro rtp cooldown = 120s"));
+			helper.assertValueEqual(EnderChestManager.permittedRows(a), 6, Component.literal("nitro ender chest rows = 6"));
+		} finally {
+			MejtaCoreAPI.ranks().clearRank(server, actor, A_ID, "qol_a");
+			config.set(QolSettings.WARMUP_SECONDS, 0);
+		}
 	}
 
 	private static void assertAt(GameTestHelper helper, ServerPlayer p, Vec3 expected, String when) {

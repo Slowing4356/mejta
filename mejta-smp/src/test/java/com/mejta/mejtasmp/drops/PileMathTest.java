@@ -23,8 +23,11 @@ class PileMathTest {
 	void fitsRespectsTheCapWithoutOverflow() {
 		assertTrue(PileMath.fits(100, 100, 200));
 		assertFalse(PileMath.fits(100, 101, 200));
+		assertTrue(PileMath.fits(49_936, 64, 50_000), "exact default drops.max_pile fits");
+		assertFalse(PileMath.fits(49_990, 64, 50_000), "cannot pass drops.max_pile");
 		assertFalse(PileMath.fits(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE), "no int overflow");
 		assertFalse(PileMath.fits(0, 5, 100), "an empty pile never merges");
+		assertFalse(PileMath.fits(5, 5, 0), "non-positive cap never fits");
 		assertEquals("1,000", PileMath.format(1000));
 	}
 }
