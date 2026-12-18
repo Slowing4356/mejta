@@ -1,9 +1,11 @@
 package com.mejta.mejtamarket;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 
@@ -28,7 +30,9 @@ import net.minecraft.world.item.ItemStack;
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
+import com.mejta.mejtamarket.bot.BotPolicy;
 import com.mejta.mejtamarket.bot.MarketBot;
+import com.mejta.mejtamarket.data.BuyOrder;
 import com.mejta.mejtamarket.menu.MarketMenus;
 import com.mejta.mejtamarket.price.PriceBook;
 import com.mejta.mejtamarket.price.PriceFile;
@@ -142,10 +146,16 @@ public final class MarketCommands {
 										.executes(c -> order(c, market, null))
 										.then(Commands.argument("item", StringArgumentType.greedyString()).suggests(MarketCommands::suggestItems)
 												.executes(c -> order(c, market, StringArgumentType.getString(c, "item")))))))
-				.then(Commands.literal("price")
-						.executes(c -> price(c.getSource().getPlayerOrException(), market, null))
-						.then(Commands.argument("item", StringArgumentType.greedyString()).suggests(MarketCommands::suggestItems)
-								.executes(c -> price(c.getSource().getPlayerOrException(), market, StringArgumentType.getString(c, "item")))));
+				.then(markPriceNode("markprice", market))
+				.then(markPriceNode("marktprice", market))
+				.then(markPriceNode("price", market));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> markPriceNode(String literal, MarketService market) {
+		return Commands.literal(literal)
+				.executes(c -> markPrice(c.getSource().getPlayerOrException(), market, null))
+				.then(Commands.argument("item", StringArgumentType.greedyString()).suggests(MarketCommands::suggestItems)
+						.executes(c -> markPrice(c.getSource().getPlayerOrException(), market, StringArgumentType.getString(c, "item"))));
 	}
 
 	private static LiteralArgumentBuilder<CommandSourceStack> ordersRootCommands(LiteralArgumentBuilder<CommandSourceStack> root,
@@ -205,12 +215,12 @@ public final class MarketCommands {
 				{"/ah search [text]", "find items (without text: type on a sign)"},
 				{"/ah sell [price] [amount]", "sell what you hold, for that price in all (without a price: type it on a sign)"},
 				{"/ah order <amount> <price each> [item]", "ask to buy items (holding one, leave out the item)"},
-				{"/orders", "buy orders you can sell into (/orders prices, /orders bot on|off)"},
+				{"/orders", "buy orders you can sell into (/orders bot on|off)"},
 				{"/ah prices", "view current markprices and bot buy/sell prices"},
 				{"/ah bot <on|off>", "toggle bot purchases and order delivery"},
 				{"/ah collect", "your collection box"},
 				{"/ah listings", "your listings"},
-				{"/ah price [item]", "what an item sells for"}}) {
+				{"/ah markprice [item]", "markprice, trend and bot range of any item (holding one, leave out the item)"}}) {
 			player.sendSystemMessage(Msg.suggest(line[0], line[0].replaceAll(" [<\\[].*", " "), ChatFormatting.AQUA)
 					.append(Msg.info(" " + line[1])));
 		}
@@ -240,7 +250,20 @@ public final class MarketCommands {
 					: "There is no item called " + itemText + "."));
 			return 0;
 		}
-		return market.placeOrder(player, item.get(), IntegerArgumentType.getInteger(c, "amount"), price.getAsLong()).isPresent() ? 1 : 0;
+		Optional<BuyOrder> placed = market.placeOrder(player, item.get(), IntegerArgumentType.getInteger(c, "amount"), price.getAsLong());
+		if (placed.isPresent()) {
+			String id = placed.get().itemId();
+			market.reference(id).ifPresent(ref -> {
+				double buyFactor = market.config().get(MarketSettings.BOT_BUY_FACTOR);
+				double sellFactor = market.config().get(MarketSettings.BOT_SELL_FACTOR);
+				long min = BotPolicy.sellPrice(ref, buyFactor, sellFactor);
+				long max = BotPolicy.maxFairOrderPrice(ref, market.config().get(MarketSettings.PRICE_MAX_FACTOR));
+				player.sendSystemMessage(Msg.info("Bot fills orders for " + placed.get().itemName() + " at " + MarketService.money(min)
+						+ " - " + MarketService.money(max) + " each."));
+			});
+			return 1;
+		}
+		return 0;
 	}
 
 	private static Optional<Item> held(ServerPlayer player) {
@@ -248,10 +271,10 @@ public final class MarketCommands {
 		return s.isEmpty() ? Optional.empty() : Optional.of(s.getItem());
 	}
 
-	private static int price(ServerPlayer player, MarketService market, String itemText) {
+	private static int markPrice(ServerPlayer player, MarketService market, String itemText) {
 		Optional<Item> item = itemText == null ? held(player) : MarketItems.byId(itemText);
 		if (item.isEmpty()) {
-			player.sendSystemMessage(Msg.error(itemText == null ? "Hold an item, or name it: /ah price <item>" : "There is no item called " + itemText + "."));
+			player.sendSystemMessage(Msg.error(itemText == null ? "Hold an item, or name it: /ah markprice <item>" : "There is no item called " + itemText + "."));
 			return 0;
 		}
 		if (!MejtaCoreAPI.economy().isAvailable()) {
@@ -261,15 +284,52 @@ public final class MarketCommands {
 		String id = MarketItems.id(item.get());
 		String name = new ItemStack(item.get()).getHoverName().getString();
 		OptionalLong ref = market.reference(id);
+		if (ref.isEmpty()) {
+			player.sendSystemMessage(Msg.error("No markprice is available for " + name + "."));
+			return 0;
+		}
+		long price = ref.getAsLong();
+		List<String> trend = new ArrayList<>();
+		market.basePrice(id).ifPresent(base -> {
+			if (base > 0 && price != base) {
+				double pct = (double) (price - base) / base * 100.0;
+				trend.add((pct > 0 ? "▲ +" : "▼ ") + String.format(Locale.ROOT, "%.1f%%", pct) + " vs base");
+			}
+		});
+		OptionalDouble day = market.prices().change24h(id, System.currentTimeMillis(), price);
+		if (day.isPresent() && Math.abs(day.getAsDouble()) >= 0.0005) {
+			double pct = day.getAsDouble() * 100.0;
+			trend.add("24h " + (pct > 0 ? "▲ +" : "▼ ") + String.format(Locale.ROOT, "%.1f%%", pct));
+		}
 		MutableComponent head = Msg.highlight(name + ": ");
-		head.append(ref.isPresent() ? Msg.info("market price " + MarketService.money(ref.getAsLong()) + " each") : Msg.info("no market price yet"));
+		head.append(Msg.info("markprice " + MarketService.money(price) + " each"));
+		if (!trend.isEmpty()) {
+			head.append(Msg.info(" (" + String.join(", ", trend) + ")"));
+		}
 		player.sendSystemMessage(head);
+		market.basePriceWholeUnits(id).ifPresent(base -> player.sendSystemMessage(Msg.info("Base price: " + base.toPlainString())));
+		if (market.priceList().contains(id)) {
+			double buyFactor = market.config().get(MarketSettings.BOT_BUY_FACTOR);
+			double sellFactor = market.config().get(MarketSettings.BOT_SELL_FACTOR);
+			long minBuy = BotPolicy.minFairBuyPrice(price);
+			long botBuy = BotPolicy.buyPrice(price, buyFactor);
+			long botSell = BotPolicy.sellPrice(price, buyFactor, sellFactor);
+			long maxOrder = BotPolicy.maxFairOrderPrice(price, market.config().get(MarketSettings.PRICE_MAX_FACTOR));
+			player.sendSystemMessage(Component.literal("Bot: would buy a listing priced " + MarketService.money(minBuy) + " - "
+					+ MarketService.money(botBuy) + " each").withStyle(ChatFormatting.GREEN));
+			player.sendSystemMessage(Component.literal("Bot: would fill a buy order paying " + MarketService.money(botSell) + " - "
+					+ MarketService.money(maxOrder) + " each").withStyle(ChatFormatting.GOLD));
+		} else {
+			player.sendSystemMessage(Component.literal("Bot: won't trade - item is not on the bot's trade list (player trades still move its markprice).")
+					.withStyle(ChatFormatting.RED));
+		}
 		List<PriceBook.Trade> trades = market.history(id, 5);
 		if (trades.isEmpty()) {
 			player.sendSystemMessage(Msg.info("No recent player trades."));
 		}
 		for (PriceBook.Trade t : trades) {
-			player.sendSystemMessage(Msg.info(" " + MarketService.money(t.unitPrice()) + " each, "
+			player.sendSystemMessage(Msg.info(" " + MarketService.money(t.unitPrice()) + " each"
+					+ (t.count() > 1 ? " x" + t.count() : "") + ", "
 					+ com.mejta.mejtamarket.logic.Durations.shortly(System.currentTimeMillis() - t.millis()) + " ago"));
 		}
 		return 1;

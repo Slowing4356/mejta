@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,7 +75,6 @@ public final class MarketMenus {
 	static final int BROWSE_PER_PAGE = 36;
 	static final int PER_PAGE = 45;
 	static final int BROWSE_PREV = 36;
-	static final int BROWSE_PRICES = 38;
 	static final int BROWSE_RATES = 40;
 	static final int BROWSE_BOT = 42;
 	static final int BROWSE_NEXT = 44;
@@ -185,8 +185,6 @@ public final class MarketMenus {
 				browse(click.player());
 			});
 		}
-		menu.button(BROWSE_PRICES, () -> MenuIcons.of(Items.EMERALD, Component.literal("Markprices").withStyle(ChatFormatting.GREEN),
-				MenuIcons.line("View current markprices"), MenuIcons.line("and fair bot buy/sell prices")), click -> prices(click.player(), false));
 		menu.icon(BROWSE_RATES, () -> feeRatesIcon(player, v.page + 1, pages));
 		menu.button(BROWSE_BOT, () -> botToggleIcon(player), click -> {
 			ServerPlayer p = click.player();
@@ -280,6 +278,27 @@ public final class MarketMenus {
 		return Double.toString(value);
 	}
 
+	private String trendText(String itemId, long ref) {
+		List<String> parts = new ArrayList<>();
+		market.basePrice(itemId).ifPresent(base -> {
+			if (base > 0 && ref != base) {
+				double pct = (double) (ref - base) / base * 100.0;
+				parts.add((pct > 0 ? "▲ +" : "▼ ") + String.format(java.util.Locale.ROOT, "%.1f%%", pct) + " vs base");
+			}
+		});
+		OptionalDouble day = market.prices().change24h(itemId, System.currentTimeMillis(), ref);
+		if (day.isPresent() && Math.abs(day.getAsDouble()) >= 0.0005) {
+			double pct = day.getAsDouble() * 100.0;
+			parts.add("24h " + (pct > 0 ? "▲ +" : "▼ ") + String.format(java.util.Locale.ROOT, "%.1f%%", pct));
+		}
+		return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+	}
+
+	private Component markpriceLine(String itemId, long ref, int count) {
+		String total = count > 1 ? " (" + money(ref * count) + " total)" : "";
+		return Component.literal("Markprice: " + money(ref) + " each" + total + trendText(itemId, ref)).withStyle(ChatFormatting.AQUA);
+	}
+
 	private ItemStack sellIcon(ServerPlayer player) {
 		ItemStack held = player.getMainHandItem();
 		List<Component> lore = new ArrayList<>();
@@ -287,8 +306,13 @@ public final class MarketMenus {
 			lore.add(MenuIcons.line("Hold an item in your main hand,"));
 			lore.add(MenuIcons.line("then click here to set its price"));
 		} else {
-			market.reference(MarketItems.id(held)).ifPresent(ref -> lore.add(MenuIcons.line("Markprice: " + money(ref) + " each, "
-					+ money(ref * held.getCount()) + " for " + held.getCount())));
+			String id = MarketItems.id(held);
+			market.reference(id).ifPresent(ref -> {
+				lore.add(markpriceLine(id, ref, held.getCount()));
+				long min = BotPolicy.minFairBuyPrice(ref);
+				long max = BotPolicy.buyPrice(ref, market.config().get(MarketSettings.BOT_BUY_FACTOR));
+				lore.add(Component.literal("Bot buys listings: " + money(min) + " - " + money(max) + " each").withStyle(ChatFormatting.GREEN));
+			});
 			lore.add(Component.literal("Click: type the price for all " + held.getCount()).withStyle(ChatFormatting.GREEN));
 		}
 		lore.add(MenuIcons.line("Your listing fee " + formatPercent(market.listingFeePercent(player.getUUID()))
@@ -303,8 +327,16 @@ public final class MarketMenus {
 	/** Asks for the price of the held stack on a sign, then lists it. */
 	public void askSellPrice(ServerPlayer player) {
 		ItemStack held = player.getMainHandItem();
-		OptionalLong ref = market.reference(MarketItems.id(held));
-		String hint = ref.isPresent() ? "market " + money(ref.getAsLong() * held.getCount()) : "e.g. 50 or 2k";
+		String itemId = MarketItems.id(held);
+		OptionalLong ref = market.reference(itemId);
+		String hint;
+		if (ref.isPresent()) {
+			long min = BotPolicy.minFairBuyPrice(ref.getAsLong());
+			long max = BotPolicy.buyPrice(ref.getAsLong(), market.config().get(MarketSettings.BOT_BUY_FACTOR));
+			hint = "bot " + money(min) + "-" + money(max) + " ea";
+		} else {
+			hint = "e.g. 50 or 2k";
+		}
 		SignInput.open(player, List.of("^ price for all ^", held.getCount() + " x " + held.getHoverName().getString(), hint), typed -> {
 			if (typed.isEmpty() || !MejtaCoreAPI.hasPermission(player, MarketPermissions.SELL)) {
 				browse(player);
@@ -338,10 +370,11 @@ public final class MarketMenus {
 		lore.add(MenuIcons.line("Ends in " + Durations.shortly(lot.expiresMillis() - System.currentTimeMillis())));
 		OptionalLong ref = market.reference(lot.itemId());
 		if (ref.isPresent()) {
-			lore.add(Component.literal("Markprice: " + money(ref.getAsLong()) + " each"
-					+ (lot.count() > 1 ? " (" + money(ref.getAsLong() * lot.count()) + " total)" : ""))
-					.withStyle(ChatFormatting.AQUA));
+			lore.add(markpriceLine(lot.itemId(), ref.getAsLong(), lot.count()));
 		}
+		MarketService.BotVerdict verdict = market.listingVerdict(lot);
+		lore.add(Component.literal((verdict.would() ? "Bot: would buy - " : "Bot: won't buy - ") + verdict.reason())
+				.withStyle(verdict.would() ? ChatFormatting.GREEN : ChatFormatting.RED));
 		lore.add(Component.literal(own ? "Click: cancel (items go to your collection box)" : "Click: buy").withStyle(own ? ChatFormatting.YELLOW
 				: ChatFormatting.GREEN));
 		if (staff && !own) {
@@ -478,8 +511,6 @@ public final class MarketMenus {
 				orders(click.player());
 			});
 		}
-		menu.button(SEARCH, () -> MenuIcons.of(Items.EMERALD, Component.literal("Markprices").withStyle(ChatFormatting.GREEN),
-				MenuIcons.line("View current markprices"), MenuIcons.line("and fair bot buy/sell prices")), click -> prices(click.player(), true));
 		menu.button(SORT, () -> MenuIcons.of(v.ownOrders ? Items.PLAYER_HEAD : Items.WRITABLE_BOOK,
 				Component.literal(v.ownOrders ? "Showing: your orders" : "Showing: all orders").withStyle(ChatFormatting.AQUA),
 				MenuIcons.line("Click to switch")), click -> {
@@ -512,20 +543,21 @@ public final class MarketMenus {
 	public void prices(ServerPlayer player, boolean backToOrders) {
 		double buyFactor = market.config().get(MarketSettings.BOT_BUY_FACTOR);
 		double sellFactor = market.config().get(MarketSettings.BOT_SELL_FACTOR);
-		double band = market.config().get(MarketSettings.PRICE_BAND);
+		double maxFactor = market.config().get(MarketSettings.PRICE_MAX_FACTOR);
 		PagedMenu.builder(Component.literal("Market Markprices"), () -> market.priceList().items())
 				.rows(6)
 				.back(backToOrders ? "Buy orders" : "Auction House", backToOrders ? this::orders : this::browse)
-				.entry(itemId -> priceEntryIcon(itemId, buyFactor, sellFactor, band), null)
+				.entry(itemId -> priceEntryIcon(itemId, buyFactor, sellFactor, maxFactor), null)
 				.info(() -> MenuIcons.of(Items.BOOK, Component.literal("Markprice Guide").withStyle(ChatFormatting.AQUA),
 						MenuIcons.line("Bot buys listings in [0.5x ref, buyPrice]"),
-						MenuIcons.line("Bot fills orders in [sellPrice, band x ref]"),
+						MenuIcons.line("Bot fills orders in [sellPrice, maxFactor x ref]"),
+						MenuIcons.line("Use /ah markprice [item] for any item"),
 						MenuIcons.line("Toggle Bot Purchases & Delivery to opt in")))
 				.validWhile(MarketMenus::mayUse)
 				.open(player);
 	}
 
-	private ItemStack priceEntryIcon(String itemId, double buyFactor, double sellFactor, double band) {
+	private ItemStack priceEntryIcon(String itemId, double buyFactor, double sellFactor, double maxFactor) {
 		ItemStack icon = new ItemStack(MarketItems.iconOf(itemId));
 		String displayName = icon.getHoverName().getString();
 		List<Component> lore = new ArrayList<>();
@@ -535,8 +567,8 @@ public final class MarketMenus {
 			long minBuy = BotPolicy.minFairBuyPrice(ref);
 			long botBuy = BotPolicy.buyPrice(ref, buyFactor);
 			long botSell = BotPolicy.sellPrice(ref, buyFactor, sellFactor);
-			long maxOrder = BotPolicy.maxFairOrderPrice(ref, band);
-			lore.add(Component.literal("Markprice: " + money(ref) + " each").withStyle(ChatFormatting.AQUA));
+			long maxOrder = BotPolicy.maxFairOrderPrice(ref, maxFactor);
+			lore.add(markpriceLine(itemId, ref, 1));
 			lore.add(Component.literal("Bot buy price (max): " + money(botBuy) + " each").withStyle(ChatFormatting.GREEN));
 			lore.add(Component.literal("Bot sell price (min): " + money(botSell) + " each").withStyle(ChatFormatting.GOLD));
 			lore.add(MenuIcons.line("Fair listing range: " + money(minBuy) + " - " + money(botBuy)));
@@ -544,9 +576,7 @@ public final class MarketMenus {
 		} else {
 			lore.add(MenuIcons.line("Markprice: unavailable"));
 		}
-		if (market.priceList().wholeUnits(itemId) != null) {
-			lore.add(MenuIcons.line("Base price list: " + market.priceList().wholeUnits(itemId).toPlainString()));
-		}
+		market.basePriceWholeUnits(itemId).ifPresent(base -> lore.add(MenuIcons.line("Base price: " + base.toPlainString())));
 		return MenuIcons.of(icon, Component.literal(displayName).withStyle(ChatFormatting.WHITE), lore);
 	}
 
@@ -562,8 +592,16 @@ public final class MarketMenus {
 		lore.add(MenuIcons.line("Wants " + order.remaining() + " more (of " + order.amount() + ")"));
 		OptionalLong ref = market.reference(order.itemId());
 		if (ref.isPresent()) {
-			lore.add(Component.literal("Markprice: " + money(ref.getAsLong()) + " each").withStyle(ChatFormatting.AQUA));
+			lore.add(markpriceLine(order.itemId(), ref.getAsLong(), 1));
+			double buyFactor = market.config().get(MarketSettings.BOT_BUY_FACTOR);
+			double sellFactor = market.config().get(MarketSettings.BOT_SELL_FACTOR);
+			long min = BotPolicy.sellPrice(ref.getAsLong(), buyFactor, sellFactor);
+			long max = BotPolicy.maxFairOrderPrice(ref.getAsLong(), market.config().get(MarketSettings.PRICE_MAX_FACTOR));
+			lore.add(Component.literal("Bot fills orders: " + money(min) + " - " + money(max) + " each").withStyle(ChatFormatting.GOLD));
 		}
+		MarketService.BotVerdict verdict = market.orderVerdict(order);
+		lore.add(Component.literal((verdict.would() ? "Bot: would fill - " : "Bot: won't fill - ") + verdict.reason())
+				.withStyle(verdict.would() ? ChatFormatting.GREEN : ChatFormatting.RED));
 		lore.add(Component.literal("Buyer: " + order.ownerName()).withStyle(bot ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY));
 		lore.add(MenuIcons.line("Ends in " + Durations.shortly(order.expiresMillis() - System.currentTimeMillis())));
 		if (own) {

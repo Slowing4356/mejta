@@ -28,7 +28,7 @@ Put `mejtamarket-1.2.0.jar` next to `mejtacore-1.10.0.jar`, `mejtaeconomy-1.0.0.
 | `/ah orders` | `mejtamarket.use` | Buy orders you can sell into |
 | `/ah collect` | `mejtamarket.use` | Your collection box |
 | `/ah listings` | `mejtamarket.use` | Your listings |
-| `/ah price [item]` | `mejtamarket.use` | The item's market price and its last player trades |
+| `/ah markprice [item]` (aliases `/ah marktprice`, `/ah price`) | `mejtamarket.use` | Any item's markprice, trend, base price, bot buy/sell range and last player trades. Holding an item, leave out its name; else type an ID such as `diamond_ore` |
 | `/ah help` | `mejtamarket.use` | Lists these commands |
 
 Prices accept what the economy reads: `50`, `12.5`, `2k`.
@@ -58,7 +58,7 @@ Both leave the economy, so trading slowly drains money instead of creating it.
 
 On a server with two players, a market without anyone else to trade with is dead. The bot ("Market Trader") is that someone else, built so it cannot be farmed and cannot flood the economy with money.
 
-**What it does.** It keeps at least 6 listings on sale (`bot.min_listings`), listing something about every 30 seconds while it has fewer, so a new or quiet market is never empty. Besides that, every 2 to 6 minutes (at random), it may do one small thing:
+**What it does.** It keeps at least 6 listings on sale (`bot.min_listings`), listing something about every 30 seconds while it has fewer, so a new or quiet market is never empty. Besides that, it does one small thing on a timer that scales with how many players are online: 1 to 3 minutes with up to 2 active players (and it favours buying from players), 3 to 6 minutes around 5 players, 6 to 10 minutes near 9 players, and it stops at 10 players (`bot.max_players`). Each action is one of:
 
 - **buy a player's listing** that costs at most 75 % of the item's market price;
 - **sell into a player's buy order** that pays at least 115 % of the market price;
@@ -67,14 +67,15 @@ On a server with two players, a market without anyone else to trade with is dead
 
 **It follows demand.** Every search is remembered per item (one count per player and item every 10 minutes; interest halves every 6 hours). The bot lists items players looked for more often, up to nine times as often as an item nobody searches for. When someone searches for a price-list item that nobody sells and the bot still has stock of it today, the bot lists some within 20 to 60 seconds (if it would be active at the current player count) and tells that player, with a button to show it. If it is at its listing limit, it first withdraws its least wanted listing. Demand is saved in the market data, so it survives restarts.
 
-With up to 3 players online (`bot.full_activity_players`, not counting AFK or vanished players) it always acts; from 10 (`bot.max_players`) it stops; in between it acts less and less often. It only trades items on the **price list**, and only plain items.
+With up to 2 active players online (`bot.full_activity_players`, not counting AFK or vanished players) the bot is fastest and weights buying player listings/buy orders higher; from 10 (`bot.max_players`) it stops. It only trades items on the **price list**, and only plain items. Listings and buy orders show a compact "Bot: would buy / won't buy" or "would fill / won't fill" reason in their tooltip.
 
-**Market prices.** Each item's market price starts at its price-list price and follows what players really pay each other:
+**Market prices.** Every registered item has a markprice: items on the price list start from their listed price, and every other item (including modded items) gets a heuristic base price worked out from its material, type, stack size and rarity (e.g. `diamond_ore` is priced like diamond, blocks of metal are 9x the ingot, tools/armour scale by material and slot). The markprice then follows real trades and supply/demand:
 
 - only trades between two different players count, never the bot's;
-- all trades between the same buyer and seller on one day count as one sample, so two accounts trading back and forth add one sample a day;
-- trades count once there are 3 such samples (`prices.min_samples`) in the last 14 days (`prices.history_days`); the highest and lowest fifth are dropped, and the median is taken;
-- the market price moves at most 10 % per day (`prices.max_daily_change_percent`) and stays between half and twice the price-list price (`prices.band`).
+- all trades between the same buyer and seller on one day count as one sample (their volume-weighted average, volume capped), so two accounts trading back and forth add one sample a day;
+- trades count once there are 3 such samples (`prices.min_samples`) in the last 14 days (`prices.history_days`); the highest and lowest fifth are dropped, and the rest are combined by volume;
+- open player listings push the price down and open player buy orders push it up (up to `prices.pressure_percent`, default 12 %); the bot's own listings/orders do not count;
+- the markprice moves at most 15 % per day (`prices.max_daily_change_percent`), stays between 0.4x and 3x the base price (`prices.min_factor`, `prices.max_factor`), and drifts back towards the base price when there are no trades or orders.
 
 **No arbitrage.** The bot always pays less than it asks (75 % against 115 % of the same price), and players also pay the sales tax. Buying from the bot to sell back to it always loses money. Pushing the market price up with fake trades takes many days of taxed trades between different accounts, and the bot's daily budget caps what could ever be taken from it.
 
@@ -140,8 +141,9 @@ Stored in `config/mejta/mejtamarket.json`. Change them in the file, in MejtaCore
 | `audit.trades` | `true` | Record every trade in MejtaCore's audit log too |
 | `bot.enabled` | `true` | The market bot is active |
 | `bot.name` | `Market Trader` | The bot's name in the market |
-| `bot.interval_min_minutes`, `bot.interval_max_minutes` | `2`, `6` | Time between two bot actions, picked at random in between |
-| `bot.full_activity_players` | `3` | Up to this many active players, the bot always acts |
+| `bot.interval_min_minutes`, `bot.interval_max_minutes` | `1`, `3` | Quiet-time range between bot actions (up to `bot.full_activity_players` active players) |
+| `bot.busy_interval_min_minutes`, `bot.busy_interval_max_minutes` | `6`, `10` | Busy-time range near `bot.max_players` (scaled from the quiet range) |
+| `bot.full_activity_players` | `2` | Up to this many active players, the bot is fastest and focuses on buying |
 | `bot.max_players` | `10` | From this many active players, the bot stops |
 | `bot.buy_factor` | `0.75` (0.1–0.95) | The bot pays at most this share of the market price |
 | `bot.sell_factor` | `1.15` (1.05–5) | The bot asks at least this multiple of the market price |
@@ -152,8 +154,9 @@ Stored in `config/mejta/mejtamarket.json`. Change them in the file, in MejtaCore
 | `bot.max_listings`, `bot.max_orders` | `12`, `6` | Listings and buy orders it keeps open at most |
 | `prices.history_days` | `14` | Days of player trades used for market prices |
 | `prices.min_samples` | `3` | Samples needed before trades count |
-| `prices.max_daily_change_percent` | `10.0` | How far a market price may move per day |
-| `prices.band` | `2.0` | Market prices stay between the price-list price divided and multiplied by this |
+| `prices.max_daily_change_percent` | `15.0` | How far a markprice may move per day |
+| `prices.min_factor`, `prices.max_factor` | `0.4`, `3.0` | Markprices stay between this share and multiple of the base price |
+| `prices.pressure_percent` | `12.0` | How far player listings (down) and buy orders (up) can push the target price |
 
 ## How duplication is prevented
 

@@ -149,6 +149,41 @@ public final class BotPolicy {
 		return lo + random.nextInt(hi - lo + 1);
 	}
 
+	/** A min..max range of minutes between bot actions. */
+	public record DelayRange(int minMinutes, int maxMinutes) {
+	}
+
+	/**
+	 * The action interval for the current number of active players: the quiet range up to
+	 * {@code fullPlayers}, scaling towards the busy range as the player count approaches {@code maxPlayers}.
+	 */
+	public static DelayRange intervalRange(int activePlayers, int quietMin, int quietMax, int busyMin, int busyMax,
+			int fullPlayers, int maxPlayers) {
+		int qLo = Math.max(1, Math.min(quietMin, quietMax));
+		int qHi = Math.max(qLo, Math.max(quietMin, quietMax));
+		int bLo = Math.max(1, Math.min(busyMin, busyMax));
+		int bHi = Math.max(bLo, Math.max(busyMin, busyMax));
+		if (activePlayers <= fullPlayers) {
+			return new DelayRange(qLo, qHi);
+		}
+		if (maxPlayers <= fullPlayers) {
+			return new DelayRange(bLo, bHi);
+		}
+		double progress = Math.min(1.0, (double) (activePlayers - fullPlayers) / (maxPlayers - fullPlayers));
+		int lo = (int) Math.ceil(qLo + progress * (bLo - qLo));
+		int hi = (int) Math.ceil(qHi + progress * (bHi - qHi));
+		lo = Math.max(1, lo);
+		hi = Math.max(lo, hi);
+		return new DelayRange(lo, hi);
+	}
+
+	/** Minutes until the next action, scaled by the number of active players. */
+	public static int nextDelayMinutes(RandomGenerator random, int activePlayers, int quietMin, int quietMax, int busyMin,
+			int busyMax, int fullPlayers, int maxPlayers) {
+		DelayRange range = intervalRange(activePlayers, quietMin, quietMax, busyMin, busyMax, fullPlayers, maxPlayers);
+		return nextDelayMinutes(random, range.minMinutes(), range.maxMinutes());
+	}
+
 	/**
 	 * How many items the bot moves in one action: about a tenth of what it may spend, in whole stacks'
 	 * worth of small portions, at least 1 and at most {@code maxCount}.
@@ -173,10 +208,19 @@ public final class BotPolicy {
 	 * @return {@code null} if nothing can be done
 	 */
 	public static Action choose(RandomGenerator random, boolean cheapListing, boolean payingOrder, boolean mayList, boolean mayOrder) {
-		int wBuy = cheapListing ? 4 : 0;
-		int wFill = payingOrder ? 4 : 0;
-		int wList = mayList ? 2 : 0;
-		int wOrder = mayOrder ? 2 : 0;
+		return choose(random, cheapListing, payingOrder, mayList, mayOrder, false);
+	}
+
+	/**
+	 * Picks what to do. When {@code preferBuys} is true (few players online), buying player listings and
+	 * filling buy orders are weighted higher and the bot's own listings/orders lower.
+	 */
+	public static Action choose(RandomGenerator random, boolean cheapListing, boolean payingOrder, boolean mayList, boolean mayOrder,
+			boolean preferBuys) {
+		int wBuy = cheapListing ? (preferBuys ? 6 : 4) : 0;
+		int wFill = payingOrder ? (preferBuys ? 6 : 4) : 0;
+		int wList = mayList ? (preferBuys ? 1 : 2) : 0;
+		int wOrder = mayOrder ? (preferBuys ? 1 : 2) : 0;
 		int total = wBuy + wFill + wList + wOrder;
 		if (total == 0) {
 			return null;

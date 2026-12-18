@@ -16,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import com.mejta.mejtamarket.logic.Categories;
+import com.mejta.mejtamarket.price.BasePrices;
 
 /** Item helpers for the market: IDs, categories, and moving items in and out of a player's main inventory. */
 public final class MarketItems {
@@ -39,6 +40,15 @@ public final class MarketItems {
 		Identifier key = Identifier.tryParse(t.contains(":") ? t : "minecraft:" + t);
 		Item item = key == null ? null : BuiltInRegistries.ITEM.getOptional(key).orElse(null);
 		return item == null || item == Items.AIR ? Optional.empty() : Optional.of(item);
+	}
+
+	/** Facts the heuristic base-price formula reads from an item stack. */
+	public static BasePrices.Facts priceFacts(ItemStack stack) {
+		boolean armor = stack.has(DataComponents.EQUIPPABLE) && !(stack.getItem() instanceof BlockItem);
+		boolean weapon = stack.has(DataComponents.WEAPON);
+		boolean tool = stack.has(DataComponents.TOOL) || weapon || (stack.has(DataComponents.MAX_DAMAGE) && !armor);
+		return new BasePrices.Facts(id(stack), stack.getMaxStackSize(), stack.getItem() instanceof BlockItem,
+				stack.has(DataComponents.FOOD), armor, tool, weapon, stack.getRarity().name());
 	}
 
 	public static Categories.Category category(ItemStack stack) {

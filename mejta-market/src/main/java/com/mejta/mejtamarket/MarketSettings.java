@@ -55,13 +55,17 @@ public final class MarketSettings {
 			.validatedBy(s -> !s.isBlank() && s.length() <= 32)
 			.describedAs("Name the bot's listings and buy orders are shown with");
 	public static final Setting<Integer> BOT_INTERVAL_MIN = Setting.integer("bot.interval_min_minutes", 1, 1, 1440)
-			.describedAs("Shortest time between two bot actions, in minutes");
-	public static final Setting<Integer> BOT_INTERVAL_MAX = Setting.integer("bot.interval_max_minutes", 4, 1, 1440)
-			.describedAs("Longest time between two bot actions, in minutes (a random time in between is picked)");
-	public static final Setting<Integer> BOT_FULL_PLAYERS = Setting.integer("bot.full_activity_players", 3, 0, 500)
-			.describedAs("Up to this many players online, the bot is fully active");
+			.describedAs("Shortest time between two bot actions while few players are online (quiet range), in minutes");
+	public static final Setting<Integer> BOT_INTERVAL_MAX = Setting.integer("bot.interval_max_minutes", 3, 1, 1440)
+			.describedAs("Longest time between two bot actions while few players are online (quiet range), in minutes");
+	public static final Setting<Integer> BOT_BUSY_INTERVAL_MIN = Setting.integer("bot.busy_interval_min_minutes", 6, 1, 1440)
+			.describedAs("Shortest time between two bot actions near bot.max_players, in minutes (scaled from the quiet range)");
+	public static final Setting<Integer> BOT_BUSY_INTERVAL_MAX = Setting.integer("bot.busy_interval_max_minutes", 10, 1, 1440)
+			.describedAs("Longest time between two bot actions near bot.max_players, in minutes (scaled from the quiet range)");
+	public static final Setting<Integer> BOT_FULL_PLAYERS = Setting.integer("bot.full_activity_players", 2, 0, 500)
+			.describedAs("Up to this many active players online, the bot is fastest and focuses on buying");
 	public static final Setting<Integer> BOT_MAX_PLAYERS = Setting.integer("bot.max_players", 10, 1, 1000)
-			.describedAs("From this many players online the bot stops; in between it acts less and less often");
+			.describedAs("From this many active players online the bot stops");
 	public static final Setting<Double> BOT_BUY_FACTOR = Setting.decimal("bot.buy_factor", 0.75, 0.10, 0.95)
 			.describedAs("The bot buys at most at this share of an item's reference price");
 	public static final Setting<Double> BOT_SELL_FACTOR = Setting.decimal("bot.sell_factor", 1.15, 1.05, 5.0)
@@ -86,27 +90,41 @@ public final class MarketSettings {
 	public static final Setting<Integer> PRICE_HISTORY_DAYS = Setting.integer("prices.history_days", 14, 1, 90)
 			.describedAs("Days of player trades used to work out an item's reference price");
 	public static final Setting<Integer> PRICE_MIN_SAMPLES = Setting.integer("prices.min_samples", 3, 1, 100)
-			.describedAs("Different trades (one per buyer and seller pair and day) needed before trades count; until then the price list is used");
-	public static final Setting<Double> PRICE_MAX_DAILY_CHANGE = Setting.decimal("prices.max_daily_change_percent", 10.0, 1.0, 100.0)
+			.describedAs("Different trades (one per buyer and seller pair and day) needed before trades count; until then the base price is used");
+	public static final Setting<Double> PRICE_MAX_DAILY_CHANGE = Setting.decimal("prices.max_daily_change_percent", 15.0, 1.0, 100.0)
 			.describedAs("How far an item's reference price may move per day, in percent, so fake trades cannot push it quickly");
-	public static final Setting<Double> PRICE_BAND = Setting.decimal("prices.band", 2.0, 1.1, 10.0)
-			.describedAs("A reference price stays between the price list's price divided by this and multiplied by it");
+	public static final Setting<Double> PRICE_MIN_FACTOR = Setting.decimal("prices.min_factor", 0.4, 0.05, 1.0)
+			.describedAs("A reference price never drops below this share of the item's base price (0.4 = 40%)");
+	public static final Setting<Double> PRICE_MAX_FACTOR = Setting.decimal("prices.max_factor", 3.0, 1.1, 10.0)
+			.describedAs("A reference price never rises above this multiple of the item's base price (3.0 = 300%)");
+	public static final Setting<Double> PRICE_PRESSURE_PERCENT = Setting.decimal("prices.pressure_percent", 12.0, 0.0, 50.0)
+			.describedAs("How far player listings (down) and buy orders (up) can push an item's target price, in percent");
 
-	public static final ConfigSpec SPEC = ConfigSpec.builder(3)
+	public static final ConfigSpec SPEC = ConfigSpec.builder(4)
 			.add(ENABLED, LISTING_MAX, LISTING_HOURS, MIN_PRICE, MAX_PRICE,
 					LISTING_FEE, SALES_TAX, ORDERS_ENABLED, ORDERS_MAX, ORDERS_HOURS,
 					ORDERS_MAX_AMOUNT, ANNOUNCE_SALES, AUDIT_TRADES, BOT_ENABLED, BOT_OPT_IN_DEFAULT, BOT_LIST_ITEMS, BOT_NAME,
-					BOT_INTERVAL_MIN, BOT_INTERVAL_MAX, BOT_FULL_PLAYERS, BOT_MAX_PLAYERS, BOT_BUY_FACTOR, BOT_SELL_FACTOR,
+					BOT_INTERVAL_MIN, BOT_INTERVAL_MAX, BOT_BUSY_INTERVAL_MIN, BOT_BUSY_INTERVAL_MAX,
+					BOT_FULL_PLAYERS, BOT_MAX_PLAYERS, BOT_BUY_FACTOR, BOT_SELL_FACTOR,
 					BOT_DAILY_BUDGET, BOT_BUDGET_CAP, BOT_DAILY_STOCK, BOT_MIN_LISTINGS, BOT_MAX_LISTINGS,
 					BOT_MIN_ORDERS, BOT_MAX_ORDERS, BOT_HOT_ITEMS_COUNT,
-					PRICE_HISTORY_DAYS, PRICE_MIN_SAMPLES, PRICE_MAX_DAILY_CHANGE, PRICE_BAND)
+					PRICE_HISTORY_DAYS, PRICE_MIN_SAMPLES, PRICE_MAX_DAILY_CHANGE,
+					PRICE_MIN_FACTOR, PRICE_MAX_FACTOR, PRICE_PRESSURE_PERCENT)
 			.migration(1, data -> {
 				data.remove("listing.max_per_player_bronze");
 				data.remove("listing.max_per_player_silver");
 				data.remove("listing.max_per_player_gold");
 			})
 			.migration(2, MarketSettings::migrateV2ToV3)
+			.migration(3, MarketSettings::migrateV3ToV4)
 			.build();
+
+	private static void migrateV3ToV4(ConfigData data) {
+		migrateInt(data, "bot.interval_max_minutes", 4, 3);
+		migrateInt(data, "bot.full_activity_players", 3, 2);
+		migrateDecimal(data, "prices.max_daily_change_percent", 10.0, 15.0);
+		data.remove("prices.band");
+	}
 
 	private static void migrateV2ToV3(ConfigData data) {
 		migrateDecimal(data, "fees.listing_percent", 1.0, 0.5);

@@ -9,6 +9,7 @@ import com.mojang.authlib.GameProfile;
 import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -142,7 +143,7 @@ public class MejtaMarketGameTest {
 		helper.assertValueEqual(TestEconomy.BALANCES.get(SELLER), sellerBefore + 5_820L, Component.literal("seller got 58.20 after 3% tax"));
 		helper.assertTrue(market.store().lot(fairLot.get().id()).isEmpty(), Component.literal("bot's purchase destroyed"));
 
-		// Bot opt-in & fair markprice enforcement on botFill (diamond markprice = 100.00 -> fair order range [115.00, 200.00])
+		// Bot opt-in & fair markprice enforcement on botFill (diamond markprice = 100.00 -> fair order range [115.00, 300.00])
 		Optional<BuyOrder> fairOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 12_000);
 		helper.assertTrue(fairOrder.isPresent(), Component.literal("fair buy order placed"));
 		helper.assertTrue(market.setAllowBotTrades(BUYER, false), Component.literal("buyer opted out of bot delivery"));
@@ -151,7 +152,7 @@ public class MejtaMarketGameTest {
 		Optional<BuyOrder> cheapOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 8_000);
 		helper.assertTrue(cheapOrder.isPresent(), Component.literal("under-sellPrice buy order placed"));
 		helper.assertTrue(!market.botFill(cheapOrder.get(), 1), Component.literal("bot refuses order below sellPrice"));
-		Optional<BuyOrder> overpricedOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 25_000);
+		Optional<BuyOrder> overpricedOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 35_000);
 		helper.assertTrue(overpricedOrder.isPresent(), Component.literal("over-band buy order placed"));
 		helper.assertTrue(!market.botFill(overpricedOrder.get(), 1), Component.literal("bot refuses order above band x markprice"));
 
@@ -238,6 +239,20 @@ public class MejtaMarketGameTest {
 		helper.assertValueEqual(market.store().ordersOf(PriceBook.BOT).size(), 20, Component.literal("at max_orders (20)"));
 		MejtaMarket.bot().tickOrderBoard(level.getServer());
 		helper.assertTrue(market.store().order("stal0001").isEmpty(), Component.literal("stale >12h bot order rotated out at max_orders"));
+
+		// Every registered item has a base markprice, including items outside the bot's price list.
+		int checked = 0;
+		for (var key : BuiltInRegistries.ITEM.keySet()) {
+			String id = key.toString();
+			if (id.equals("minecraft:air")) {
+				continue;
+			}
+			helper.assertTrue(market.basePrice(id).isPresent(), Component.literal("base markprice for " + id));
+			checked++;
+		}
+		helper.assertTrue(checked > 1000, Component.literal("checked " + checked + " registered items"));
+		helper.assertTrue(!market.priceList().contains("minecraft:diamond_ore"), Component.literal("diamond_ore uses the heuristic"));
+		helper.assertTrue(market.reference("minecraft:diamond_ore").isPresent(), Component.literal("diamond_ore has a markprice"));
 
 		// Sign input: the typed first line comes back once, trimmed; the world is left alone.
 		String[] typed = {null};

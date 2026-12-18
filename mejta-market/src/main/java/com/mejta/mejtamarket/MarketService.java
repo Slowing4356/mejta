@@ -1,12 +1,15 @@
 package com.mejta.mejtamarket;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.UUID;
 
@@ -41,6 +44,7 @@ import com.mejta.mejtamarket.data.MarketStore;
 import com.mejta.mejtamarket.data.Payout;
 import com.mejta.mejtamarket.logic.Fees;
 import com.mejta.mejtamarket.mixin.PlayerListInvoker;
+import com.mejta.mejtamarket.price.BasePrices;
 import com.mejta.mejtamarket.price.PriceBook;
 import com.mejta.mejtamarket.price.PriceList;
 import com.mejta.mejtamarket.util.ItemJson;
@@ -187,12 +191,149 @@ public final class MarketService {
 
 	public PriceBook.Params priceParams() {
 		return new PriceBook.Params(config.get(MarketSettings.PRICE_HISTORY_DAYS), config.get(MarketSettings.PRICE_MIN_SAMPLES),
-				config.get(MarketSettings.PRICE_MAX_DAILY_CHANGE) / 100.0, config.get(MarketSettings.PRICE_BAND));
+				config.get(MarketSettings.PRICE_MAX_DAILY_CHANGE) / 100.0, config.get(MarketSettings.PRICE_MIN_FACTOR),
+				config.get(MarketSettings.PRICE_MAX_FACTOR), config.get(MarketSettings.PRICE_PRESSURE_PERCENT) / 100.0);
+	}
+
+	/**
+	 * The item's base price in minor units: the admin price list's price if listed, else the
+	 * heuristic price from {@link BasePrices} so every item has a base.
+	 */
+	public OptionalLong basePrice(String itemId) {
+		int digits = eco().fractionDigits();
+		OptionalLong listed = priceList.price(itemId, digits);
+		if (listed.isPresent()) {
+			return listed;
+		}
+		Optional<Item> item = MarketItems.byId(itemId);
+		if (item.isEmpty()) {
+			return OptionalLong.empty();
+		}
+		BigDecimal whole = BasePrices.wholeUnits(MarketItems.priceFacts(new ItemStack(item.get())));
+		long minor = whole.movePointRight(digits).setScale(0, RoundingMode.HALF_UP).longValue();
+		return OptionalLong.of(Math.max(1, minor));
+	}
+
+	/** The item's base price in whole units for display, if the item exists. */
+	public Optional<BigDecimal> basePriceWholeUnits(String itemId) {
+		OptionalLong listed = priceList.price(itemId, eco().fractionDigits());
+		if (listed.isPresent()) {
+			return Optional.of(priceList.wholeUnits(itemId));
+		}
+		Optional<Item> item = MarketItems.byId(itemId);
+		return item.map(i -> BasePrices.wholeUnits(MarketItems.priceFacts(new ItemStack(i))));
+	}
+
+	/** Active player listings and buy orders of an item (the bot's own are left out). */
+	public PriceBook.Signal signal(String itemId, long now) {
+		long listings = 0;
+		long orders = 0;
+		for (Lot lot : store.listed()) {
+			if (!lot.seller().equals(PriceBook.BOT) && !lot.expired(now) && lot.itemId().equals(itemId)) {
+				listings++;
+			}
+		}
+		for (BuyOrder order : store.openOrders()) {
+			if (!order.owner().equals(PriceBook.BOT) && !order.expired(now) && order.itemId().equals(itemId)) {
+				orders++;
+			}
+		}
+		return new PriceBook.Signal(listings, orders);
 	}
 
 	/** The item's reference price per item now, if known (see {@link PriceBook}). */
 	public OptionalLong reference(String itemId) {
-		return prices.reference(itemId, System.currentTimeMillis(), priceList.price(itemId, eco().fractionDigits()), priceParams());
+		long now = System.currentTimeMillis();
+		return prices.reference(itemId, now, basePrice(itemId), priceParams(), signal(itemId, now));
+	}
+
+	/** Percentage change of the markprice over the last 24 hours, if history reaches back that far. */
+	public OptionalDouble change24h(String itemId) {
+		long now = System.currentTimeMillis();
+		OptionalLong ref = reference(itemId);
+		return ref.isEmpty() ? OptionalDouble.empty() : prices.change24h(itemId, now, ref.getAsLong());
+	}
+
+	/** Whether the market bot would buy a player's listing, with a short reason for players. */
+	public record BotVerdict(boolean would, String reason) {
+	}
+
+	public BotVerdict listingVerdict(Lot lot) {
+		long now = System.currentTimeMillis();
+		if (lot == null) {
+			return new BotVerdict(false, "no listing");
+		}
+		if (lot.seller().equals(PriceBook.BOT)) {
+			return new BotVerdict(false, "listed by the bot");
+		}
+		if (lot.expired(now)) {
+			return new BotVerdict(false, "listing ended");
+		}
+		if (!priceList.contains(lot.itemId())) {
+			return new BotVerdict(false, "item is not on the bot's trade list");
+		}
+		if (!isPlainLot(lot)) {
+			return new BotVerdict(false, "only plain items are bought");
+		}
+		if (!allowBotTrades(lot.seller())) {
+			return new BotVerdict(false, "seller has bot trades off");
+		}
+		OptionalLong ref = reference(lot.itemId());
+		if (ref.isEmpty()) {
+			return new BotVerdict(false, "no markprice");
+		}
+		double buyFactor = config.get(MarketSettings.BOT_BUY_FACTOR);
+		long min = BotPolicy.minFairBuyPrice(ref.getAsLong());
+		long max = BotPolicy.buyPrice(ref.getAsLong(), buyFactor);
+		double unit = (double) lot.price() / Math.max(1, lot.count());
+		if (unit < min) {
+			return new BotVerdict(false, "priced below " + money(min) + " each (too cheap)");
+		}
+		if (unit > max || !BotPolicy.isFairListingPrice(lot.price(), lot.count(), ref.getAsLong(), buyFactor)) {
+			return new BotVerdict(false, "priced above " + money(max) + " each (bot max)");
+		}
+		long available = ledger.available(now, whole(config.get(MarketSettings.BOT_DAILY_BUDGET)), whole(config.get(MarketSettings.BOT_BUDGET_CAP)));
+		if (lot.price() > available) {
+			return new BotVerdict(false, "bot budget is low right now");
+		}
+		return new BotVerdict(true, "within the bot's buy range (" + money(min) + "-" + money(max) + " each)");
+	}
+
+	public BotVerdict orderVerdict(BuyOrder order) {
+		long now = System.currentTimeMillis();
+		if (order == null) {
+			return new BotVerdict(false, "no order");
+		}
+		if (order.owner().equals(PriceBook.BOT)) {
+			return new BotVerdict(false, "placed by the bot");
+		}
+		if (order.expired(now)) {
+			return new BotVerdict(false, "order ended");
+		}
+		if (!priceList.contains(order.itemId())) {
+			return new BotVerdict(false, "item is not on the bot's trade list");
+		}
+		if (!allowBotTrades(order.owner())) {
+			return new BotVerdict(false, "buyer has bot trades off");
+		}
+		OptionalLong ref = reference(order.itemId());
+		if (ref.isEmpty()) {
+			return new BotVerdict(false, "no markprice");
+		}
+		double buyFactor = config.get(MarketSettings.BOT_BUY_FACTOR);
+		double sellFactor = config.get(MarketSettings.BOT_SELL_FACTOR);
+		long min = BotPolicy.sellPrice(ref.getAsLong(), buyFactor, sellFactor);
+		long max = BotPolicy.maxFairOrderPrice(ref.getAsLong(), config.get(MarketSettings.PRICE_MAX_FACTOR));
+		if (order.unitPrice() < min) {
+			return new BotVerdict(false, "pays below " + money(min) + " each (bot min)");
+		}
+		if (order.unitPrice() > max) {
+			return new BotVerdict(false, "pays above " + money(max) + " each (bot max)");
+		}
+		if (ledger.stockLeft(order.itemId(), now, config.get(MarketSettings.BOT_DAILY_STOCK)) <= 0) {
+			return new BotVerdict(false, "daily stock used up");
+		}
+		return new BotVerdict(true, "within the bot's sell range (" + money(min) + "-" + money(max) + " each)");
 	}
 
 	/** Daily rotating Hot Demand items whose bot buy orders pay +15% bonus. */
@@ -996,7 +1137,7 @@ public final class MarketService {
 		}
 		OptionalLong ref = reference(order.itemId());
 		if (ref.isEmpty() || !BotPolicy.isFairOrderPrice(order.unitPrice(), ref.getAsLong(),
-				config.get(MarketSettings.BOT_BUY_FACTOR), config.get(MarketSettings.BOT_SELL_FACTOR), config.get(MarketSettings.PRICE_BAND))) {
+				config.get(MarketSettings.BOT_BUY_FACTOR), config.get(MarketSettings.BOT_SELL_FACTOR), config.get(MarketSettings.PRICE_MAX_FACTOR))) {
 			return false;
 		}
 		if (ledger.stockLeft(order.itemId(), now, config.get(MarketSettings.BOT_DAILY_STOCK)) < count) {

@@ -74,21 +74,23 @@ public final class MarketBot {
 				tickShelf(server);
 			}
 		}
+		int active = activePlayers(server);
 		if (ticksLeft < 0) {
-			reschedule();
+			reschedule(active);
 		}
 		if (--ticksLeft > 0) {
 			return;
 		}
-		reschedule();
+		reschedule(active);
 		if (!market.config().get(MarketSettings.BOT_ENABLED) || market.closedReason().isPresent()) {
 			return;
 		}
-		double chance = BotPolicy.activity(activePlayers(server), market.config().get(MarketSettings.BOT_FULL_PLAYERS),
-				market.config().get(MarketSettings.BOT_MAX_PLAYERS));
-		if (random.nextDouble() < chance) {
-			act().ifPresent(what -> MejtaMarket.log().info("{} {}", market.botName(), what));
+		int fullPlayers = market.config().get(MarketSettings.BOT_FULL_PLAYERS);
+		if (active >= market.config().get(MarketSettings.BOT_MAX_PLAYERS)) {
+			return;
 		}
+		boolean quiet = active <= fullPlayers;
+		act(quiet).ifPresent(what -> MejtaMarket.log().info("{} {}", market.botName(), what));
 	}
 
 	/**
@@ -143,9 +145,12 @@ public final class MarketBot {
 		list(pickByDemand(listable, now), now).ifPresent(what -> MejtaMarket.log().info("{} {}", market.botName(), what));
 	}
 
-	private void reschedule() {
-		ticksLeft = BotPolicy.nextDelayMinutes(random, market.config().get(MarketSettings.BOT_INTERVAL_MIN),
-				market.config().get(MarketSettings.BOT_INTERVAL_MAX)) * TICKS_PER_MINUTE;
+	private void reschedule(int activePlayers) {
+		int minutes = BotPolicy.nextDelayMinutes(random, activePlayers,
+				market.config().get(MarketSettings.BOT_INTERVAL_MIN), market.config().get(MarketSettings.BOT_INTERVAL_MAX),
+				market.config().get(MarketSettings.BOT_BUSY_INTERVAL_MIN), market.config().get(MarketSettings.BOT_BUSY_INTERVAL_MAX),
+				market.config().get(MarketSettings.BOT_FULL_PLAYERS), market.config().get(MarketSettings.BOT_MAX_PLAYERS));
+		ticksLeft = minutes * TICKS_PER_MINUTE;
 	}
 
 	/**
@@ -248,6 +253,11 @@ public final class MarketBot {
 	 * @return what it did, or empty if there was nothing it may do
 	 */
 	public Optional<String> act() {
+		return act(false);
+	}
+
+	/** Does one thing now; when {@code preferBuys} is true, buying from players is weighted higher. */
+	public Optional<String> act(boolean preferBuys) {
 		if (market.closedReason().isPresent()) {
 			return Optional.empty();
 		}
@@ -257,7 +267,8 @@ public final class MarketBot {
 		boolean mayList = market.config().get(MarketSettings.BOT_LIST_ITEMS);
 		List<String> listable = mayList ? listableItems(now) : List.of();
 		List<String> orderable = market.config().get(MarketSettings.ORDERS_ENABLED) ? orderableItems(now) : List.of();
-		BotPolicy.Action action = BotPolicy.choose(random, cheap.isPresent(), paying.isPresent(), !listable.isEmpty(), !orderable.isEmpty());
+		BotPolicy.Action action = BotPolicy.choose(random, cheap.isPresent(), paying.isPresent(), !listable.isEmpty(), !orderable.isEmpty(),
+				preferBuys);
 		if (action == null) {
 			return Optional.empty();
 		}
@@ -283,7 +294,7 @@ public final class MarketBot {
 	}
 
 	private double priceBand() {
-		return market.config().get(MarketSettings.PRICE_BAND);
+		return market.config().get(MarketSettings.PRICE_MAX_FACTOR);
 	}
 
 	/** Buys an opted-in player's fair-priced listing if within budget. */

@@ -72,6 +72,28 @@ class BotPolicyTest {
 	}
 
 	@Test
+	void botActsFasterWithFewPlayersAndSlowsTowardsMaxPlayers() {
+		assertEquals(new BotPolicy.DelayRange(1, 3), BotPolicy.intervalRange(2, 1, 3, 6, 10, 2, 10));
+		assertEquals(new BotPolicy.DelayRange(3, 6), BotPolicy.intervalRange(5, 1, 3, 6, 10, 2, 10));
+		assertEquals(new BotPolicy.DelayRange(6, 10), BotPolicy.intervalRange(9, 1, 3, 6, 10, 2, 10));
+		assertEquals(new BotPolicy.DelayRange(6, 10), BotPolicy.intervalRange(10, 1, 3, 6, 10, 2, 10));
+	}
+
+	@Test
+	void quietModeWeightsBuyingPlayersHigher() {
+		RandomGenerator r = RandomGenerator.of("L64X128MixRandom");
+		int buys = 0;
+		int rounds = 2000;
+		for (int i = 0; i < rounds; i++) {
+			BotPolicy.Action action = BotPolicy.choose(r, true, true, true, true, true);
+			if (action == BotPolicy.Action.BUY_LISTING || action == BotPolicy.Action.FILL_ORDER) {
+				buys++;
+			}
+		}
+		assertTrue(buys > rounds * 0.6, "buys=" + buys);
+	}
+
+	@Test
 	void quantityStaysAffordableAndSmall() {
 		RandomGenerator r = RandomGenerator.of("L64X128MixRandom");
 		for (int i = 0; i < 1000; i++) {

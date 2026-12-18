@@ -16,7 +16,8 @@ import com.google.gson.JsonPrimitive;
 /**
  * The admin's price list ({@code config/mejta/mejtamarket-prices.json}): a starting price per item, in
  * whole units of the currency. Only items on the list are traded by the bot, and their reference prices
- * start here. Kept in whole units in the file so it stays readable whatever the currency's decimals.
+ * start here. Items not on the list still have a markprice from {@link BasePrices}'s heuristic.
+ * Kept in whole units in the file so it stays readable whatever the currency's decimals.
  */
 public final class PriceList {
 	/** Common goods that every survival server produces. Rare items (elytra, netherite, spawners) are left out on purpose. */
@@ -116,8 +117,8 @@ public final class PriceList {
 		m.put("minecraft:cobblestone", 0.5);
 		m.put("minecraft:stone", 1.0);
 		m.put("minecraft:dirt", 0.25);
-		m.put("minecraft:sand", 1.0);
-		m.put("minecraft:gravel", 1.0);
+		m.put("minecraft:sand", 0.5);
+		m.put("minecraft:gravel", 0.5);
 		m.put("minecraft:glass", 2.0);
 		m.put("minecraft:oak_log", 2.0);
 		m.put("minecraft:spruce_log", 2.0);
@@ -126,7 +127,7 @@ public final class PriceList {
 		m.put("minecraft:torch", 0.5);
 		// Ores and minerals
 		m.put("minecraft:coal", 4.0);
-		m.put("minecraft:copper_ingot", 3.0);
+		m.put("minecraft:copper_ingot", 4.0);
 		m.put("minecraft:iron_ingot", 12.0);
 		m.put("minecraft:gold_ingot", 20.0);
 		m.put("minecraft:redstone", 3.0);
