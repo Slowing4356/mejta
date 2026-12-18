@@ -47,6 +47,10 @@ public final class SmpSettings {
 			.describedAs("Also protect AFK players from mobs (falling, lava and the like still hurt)");
 	public static final Setting<Boolean> AFK_PROTECTION_NOTICE = Setting.bool("afk_protection.notify_attacker", true)
 			.describedAs("Tell a player who hits an AFK player that they are protected");
+	public static final Setting<Boolean> AFK_TAB_LABEL = Setting.bool("afk.tab_label", true)
+			.describedAs("Show [AFK] after AFK players' names in the player list (Tab)");
+	public static final Setting<Boolean> AFK_AUTO_POSE = Setting.bool("afk.auto_pose", true)
+			.describedAs("Make AFK players crouch visually while idle (unless riding, swimming, or flying)");
 
 	// ---------------------------------------------------------------- scoreboard
 	public static final Setting<Boolean> SIDEBAR_ENABLED = Setting.bool("scoreboard.sidebar", true)
@@ -63,11 +67,17 @@ public final class SmpSettings {
 	public static final Setting<String> TAB_HEADER = Setting.string("scoreboard.tab_header",
 			"&6&lMEJTA SMP\\n&7Online: &f{online}/{max} &8| &7TPS: &a{tps}")
 			.validatedBy(text -> text != null && text.length() <= 256 && text.indexOf('\u00a7') < 0)
-			.describedAs("Tab list header. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}");
+			.describedAs("Tab list header. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}, {tip}");
 	public static final Setting<String> TAB_FOOTER = Setting.string("scoreboard.tab_footer",
-			"&7Ping: &b{ping}ms &8| &7Rank: {rank}")
+			"&7Ping: &b{ping}ms &8| &7Rank: {rank}\\n&e{tip}")
 			.validatedBy(text -> text != null && text.length() <= 256 && text.indexOf('\u00a7') < 0)
-			.describedAs("Tab list footer. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}");
+			.describedAs("Tab list footer. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}, {tip}");
+	public static final Setting<String> TAB_FOOTER_TIPS = Setting.string("scoreboard.tab_footer_tips",
+			"/quests — Daily & weekly rewards|/crates claim — Claim your rank keys|Link Discord with /link|Voice Chat: mejta.de:24454")
+			.validatedBy(text -> text != null && text.length() <= 1024 && text.indexOf('\u00a7') < 0)
+			.describedAs("Pipe-separated (|) rotating tips shown by {tip} in the tab header or footer");
+	public static final Setting<Integer> TAB_TIP_INTERVAL_SECONDS = Setting.integer("scoreboard.tab_tip_interval_seconds", 15, 5, 300)
+			.describedAs("How often (in seconds) {tip} rotates to the next entry");
 	public static final Setting<Boolean> LEADERBOARD = Setting.bool("scoreboard.leaderboard", true)
 			.describedAs("/leaderboard: top players by kills, deaths, play time, mob kills and best kill streak");
 
@@ -134,9 +144,9 @@ public final class SmpSettings {
 
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(OP_BYPASS,
-					AFK_PROTECTION, AFK_PROTECTION_MOBS, AFK_PROTECTION_NOTICE,
+					AFK_PROTECTION, AFK_PROTECTION_MOBS, AFK_PROTECTION_NOTICE, AFK_TAB_LABEL, AFK_AUTO_POSE,
 					SIDEBAR_ENABLED, SIDEBAR_DEFAULT, SIDEBAR_TITLE, TAB_SCORE,
-					TAB_HEADER_FOOTER_ENABLED, TAB_HEADER, TAB_FOOTER, LEADERBOARD,
+					TAB_HEADER_FOOTER_ENABLED, TAB_HEADER, TAB_FOOTER, TAB_FOOTER_TIPS, TAB_TIP_INTERVAL_SECONDS, LEADERBOARD,
 					XP_CLUMP, XP_CLUMP_RADIUS, XP_INSTANT, XP_RESPECT_OTHER_CLUMP_MODS, XP_MAX_ORB_VALUE,
 					DROPS_MERGE_RADIUS, DROPS_STACK, DROPS_MAX_PILE, DROPS_SHOW_COUNT,
 					INFINITE_TRADING,

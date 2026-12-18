@@ -14,6 +14,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.BossEvent;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditActor;
@@ -29,6 +30,7 @@ import com.mejta.mejtacrates.data.Crate;
  * {@link MejtaCoreAPI#scheduler()}.
  */
 public final class KeyAllScheduler {
+	public static final String BOSS_BAR_ID = "mejtacrates:keyall";
 	private static final int[] FIXED_MILESTONES = {60, 30, 10, 5, 4, 3, 2, 1};
 
 	private final CrateService crateService;
@@ -70,6 +72,7 @@ public final class KeyAllScheduler {
 			task.cancel();
 			task = null;
 		}
+		removeBossBar();
 		server = null;
 		nextKeyAllMillis = 0L;
 		manual = false;
@@ -97,6 +100,7 @@ public final class KeyAllScheduler {
 			lastAnnouncedMilestone = initial.getAsInt();
 			broadcastCountdown(initial.getAsInt());
 		}
+		updateBossBar(clamped, activeCountdownWindowSeconds);
 		return true;
 	}
 
@@ -116,14 +120,16 @@ public final class KeyAllScheduler {
 			if (config.get(CrateSettings.KEYALL_ENABLED)) {
 				scheduleNextAutomatic(now);
 			}
+			removeBossBar();
 			broadcastCancelled();
 			return true;
 		}
 		if (nextKeyAllMillis > 0L) {
 			int remaining = remainingSeconds(now);
 			int window = config.get(CrateSettings.KEYALL_COUNTDOWN_MINUTES) * 60;
-			if (window > 0 && remaining > 0 && remaining <= window) {
+			if (isCountdownActive(remaining, window)) {
 				scheduleNextAutomatic(now);
+				removeBossBar();
 				broadcastCancelled();
 				return true;
 			}
@@ -164,6 +170,7 @@ public final class KeyAllScheduler {
 			syncAutomaticSchedule(now);
 		}
 		if (nextKeyAllMillis <= 0L) {
+			removeBossBar();
 			return;
 		}
 		int remaining = remainingSeconds(now);
@@ -177,6 +184,11 @@ public final class KeyAllScheduler {
 			lastAnnouncedMilestone = milestone.getAsInt();
 			broadcastCountdown(milestone.getAsInt());
 		}
+		if (isCountdownActive(remaining, window)) {
+			updateBossBar(remaining, window);
+		} else {
+			removeBossBar();
+		}
 	}
 
 	private void syncAutomaticSchedule(long now) {
@@ -186,6 +198,7 @@ public final class KeyAllScheduler {
 			if (lastEnabled || nextKeyAllMillis > 0L) {
 				nextKeyAllMillis = 0L;
 				lastAnnouncedMilestone = Integer.MAX_VALUE;
+				removeBossBar();
 			}
 			lastEnabled = false;
 			lastIntervalMinutes = intervalMinutes;
@@ -206,6 +219,7 @@ public final class KeyAllScheduler {
 	}
 
 	private void executeKeyAll(long now) {
+		removeBossBar();
 		MinecraftServer srv = this.server;
 		boolean wasManual = this.manual;
 		this.manual = false;
@@ -274,7 +288,44 @@ public final class KeyAllScheduler {
 		srv.getPlayerList().broadcastSystemMessage(Component.literal("The key-all countdown was cancelled.").withStyle(ChatFormatting.YELLOW), false);
 	}
 
+	private void updateBossBar(int remainingSeconds, int windowSeconds) {
+		MinecraftServer srv = this.server;
+		if (srv == null) {
+			return;
+		}
+		Optional<Crate> crateOpt = crateService.store().crate(config.get(CrateSettings.KEYALL_CRATE));
+		if (crateOpt.isEmpty()) {
+			removeBossBar();
+			return;
+		}
+		Crate crate = crateOpt.get();
+		float progress = bossBarProgress(remainingSeconds, windowSeconds);
+		Component title = Component.literal("Key-All (" + crate.name() + ") in " + formatCountdown(remainingSeconds) + "!")
+				.withStyle(ChatFormatting.YELLOW);
+		MejtaCoreAPI.bossBars().show(srv, BOSS_BAR_ID, title, progress, BossEvent.BossBarColor.YELLOW);
+	}
+
+	private void removeBossBar() {
+		if (MejtaCoreAPI.bossBars().isActive(BOSS_BAR_ID)) {
+			MejtaCoreAPI.bossBars().remove(BOSS_BAR_ID);
+		}
+	}
+
 	// ---------------------------------------------------------------- pure countdown milestone logic
+
+	public static boolean isCountdownActive(int remainingSeconds, int windowSeconds) {
+		return windowSeconds > 0 && remainingSeconds > 0 && remainingSeconds <= windowSeconds;
+	}
+
+	public static float bossBarProgress(int remainingSeconds, int windowSeconds) {
+		if (windowSeconds <= 0 || remainingSeconds <= 0) {
+			return 0.0f;
+		}
+		if (remainingSeconds >= windowSeconds) {
+			return 1.0f;
+		}
+		return Math.clamp((float) remainingSeconds / (float) windowSeconds, 0.0f, 1.0f);
+	}
 
 	/**
 	 * Returns the sorted descending list of countdown milestones (in seconds) for a countdown window:

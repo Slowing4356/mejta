@@ -64,6 +64,7 @@ public final class QuestHooks {
 			QuestService bootService = MejtaQuests.serviceOrNull();
 			if (bootService != null) {
 				bootService.validateCrates();
+				bootService.communityGoal().syncBossBar(server);
 			}
 			cancelSampler();
 			samplerTask = MejtaCoreAPI.scheduler().runEvery(SAMPLE_INTERVAL_TICKS, () -> {
@@ -81,8 +82,13 @@ public final class QuestHooks {
 			QuestService service = MejtaQuests.serviceOrNull();
 			if (service != null) {
 				service.clearSnapshots();
+				service.communityGoal().clearBossBar();
 			}
 		});
+	}
+
+	public static MinecraftServer runningServer() {
+		return runningServer;
 	}
 
 	private static void cancelSampler() {

@@ -22,7 +22,7 @@ import com.mejta.mejtadiscord.text.WebhookUrls;
  */
 public final class DiscordSettings {
 	/** Notification webhooks by the name used in {@code notify.routing}. Declared first: validators below use it. */
-	public static final List<String> WEBHOOK_NAMES = List.of("default", "alerts", "staff");
+	public static final List<String> WEBHOOK_NAMES = List.of("default", "alerts", "staff", "chat");
 
 	public static final Setting<Boolean> ENABLED = Setting.bool("enabled", true)
 			.describedAs("Master switch. With no webhook URL or bot token set, MejtaDiscord sends and receives nothing.");
@@ -34,10 +34,11 @@ public final class DiscordSettings {
 			"Webhook for notifications routed to 'alerts'");
 	public static final Setting<String> WEBHOOK_STAFF = webhook("webhook.staff.url",
 			"Webhook for notifications routed to 'staff'");
-	public static final Setting<String> NOTIFY_ROUTING = Setting.string("notify.routing", "mejtaac.*=default")
+	public static final Setting<String> NOTIFY_ROUTING = Setting.string("notify.routing",
+			"mejtaac.*=alerts,mejtaperf.*=alerts,mejtacrates.win=chat,mejtaquests.community=chat,mejtasmp.restart=chat")
 			.validatedBy(DiscordSettings::isValidRouting)
-			.describedAs("Which notification channels go to which webhook: 'channel=webhook' rules separated by ';', first match wins. "
-					+ "Webhooks: default, alerts, staff, or none. Example: 'mejtaac.enforcement=staff; mejtaac.*=alerts'. "
+			.describedAs("Which notification channels go to which webhook: 'channel=webhook' rules separated by ',' or ';', first match wins. "
+					+ "Webhooks: default, alerts, staff, chat, or none. Example: 'mejtaac.enforcement=staff; mejtaac.*=alerts'. "
 					+ "Channels with no matching rule are not sent.");
 	public static final Setting<Severity> NOTIFY_MIN_SEVERITY = Setting.enumeration("notify.min_severity", Severity.INFO)
 			.describedAs("Notifications below this severity are not sent to Discord");
@@ -115,12 +116,27 @@ public final class DiscordSettings {
 	public static final Setting<Integer> SYNC_INTERVAL_MINUTES = Setting.integer("sync.interval_minutes", 5, 1, 60)
 			.describedAs("How often (in minutes) to re-check linked players' Discord roles and boost status.");
 
+	// ---------------------------------------------------------------- Server lifecycle & crash notices
+	public static final Setting<Boolean> LIFECYCLE_ENABLED = Setting.bool("lifecycle.enabled", true)
+			.describedAs("Post Server Online, Offline / Restarting, and Crash Recovery embeds to Discord.");
+	public static final Setting<String> LIFECYCLE_WEBHOOK = Setting.string("lifecycle.webhook", "chat")
+			.validatedBy(DiscordSettings::isValidWebhookTarget)
+			.describedAs("Target webhook for server lifecycle notices: default, alerts, staff, or chat.");
+	public static final Setting<Boolean> LIFECYCLE_CRASH_DETECTION = Setting.bool("lifecycle.crash_detection", true)
+			.describedAs("Detect unclean shutdowns (running=true at startup) and post a Crash Recovery embed before Server Online.");
+
+	// ---------------------------------------------------------------- Event mirrors (Crates & Community Quests)
+	public static final Setting<Boolean> EVENTS_CRATE_WINS = Setting.bool("events.crate_wins", true)
+			.describedAs("Render dedicated rich Discord embeds for mejtacrates.win notifications.");
+	public static final Setting<Boolean> EVENTS_COMMUNITY_QUESTS = Setting.bool("events.community_quests", true)
+			.describedAs("Render dedicated rich Discord embeds for mejtaquests.community notifications.");
+
 	// ---------------------------------------------------------------- GrimAC alert bridge
 	public static final Setting<Boolean> GRIMAC_ENABLED = Setting.bool("grimac.enabled", true)
 			.describedAs("Forward GrimAC anti-cheat flag alerts to Discord when GrimAC is installed.");
 	public static final Setting<String> GRIMAC_WEBHOOK = Setting.string("grimac.webhook", "alerts")
 			.validatedBy(DiscordSettings::isValidWebhookTarget)
-			.describedAs("Target webhook for GrimAC alerts: default, alerts, or staff.");
+			.describedAs("Target webhook for GrimAC alerts: default, alerts, staff, or chat.");
 	public static final Setting<Integer> GRIMAC_MIN_VL = Setting.integer("grimac.min_vl", 1, 1, 1000)
 			.describedAs("Minimum GrimAC violation level before sending a Discord alert.");
 	public static final Setting<Integer> GRIMAC_COOLDOWN_SECONDS = Setting.integer("grimac.cooldown_seconds", 3, 0, 60)
@@ -138,6 +154,8 @@ public final class DiscordSettings {
 					CHAT_TO_MINECRAFT, BOT_TOKEN, SLASH_COMMANDS_ENABLED, BOT_APPLICATION_ID, CHAT_CHANNEL, CHAT_FORMAT, CHAT_MAX_LENGTH,
 					CHAT_RATE, CHAT_GLOBAL_RATE, CHAT_WORD_FILTER,
 					SYNC_ENABLED, SYNC_GUILD_ID, SYNC_BOOSTER_ROLE_ID, SYNC_BOOSTER_RANK, SYNC_ROLE_MAPPINGS, SYNC_INTERVAL_MINUTES,
+					LIFECYCLE_ENABLED, LIFECYCLE_WEBHOOK, LIFECYCLE_CRASH_DETECTION,
+					EVENTS_CRATE_WINS, EVENTS_COMMUNITY_QUESTS,
 					GRIMAC_ENABLED, GRIMAC_WEBHOOK, GRIMAC_MIN_VL, GRIMAC_COOLDOWN_SECONDS,
 					MAX_ATTEMPTS, QUEUE_SIZE)
 			.rawSection(SYNC_ROLE_MAP_SECTION, DiscordSettings::defaultRoleMapJson)

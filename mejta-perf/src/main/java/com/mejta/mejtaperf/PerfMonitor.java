@@ -31,7 +31,7 @@ final class PerfMonitor {
 	private final LevelTimes levels = new LevelTimes();
 	private final MetricRates metrics = new MetricRates();
 	private final JvmStats jvm = new JvmStats();
-	private final LagAlarm alarm = new LagAlarm(50, 10_000_000_000L, 600_000_000_000L);
+	private final LagAlarm alarm = new LagAlarm(45, 15_000_000_000L, 600_000_000_000L);
 	private final Map<ServerLevel, String> levelIds = new IdentityHashMap<>();
 	private volatile boolean inTick;
 	private volatile long tickStartNanos;

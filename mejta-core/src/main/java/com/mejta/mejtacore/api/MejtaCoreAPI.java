@@ -18,6 +18,7 @@ import com.mejta.mejtacore.api.addon.AddonDefinition;
 import com.mejta.mejtacore.api.addon.AddonInfo;
 import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacore.api.audit.AuditService;
+import com.mejta.mejtacore.api.bossbar.BossBarService;
 import com.mejta.mejtacore.api.chat.ChatService;
 import com.mejta.mejtacore.api.economy.EconomyService;
 import com.mejta.mejtacore.api.enderchest.EnderChestService;
@@ -33,6 +34,7 @@ import com.mejta.mejtacore.api.server.ServerCommandProvider;
 import com.mejta.mejtacore.api.storage.DataStore;
 import com.mejta.mejtacore.api.storage.RecordLog;
 import com.mejta.mejtacore.api.storage.RecordLogOptions;
+import com.mejta.mejtacore.bossbar.BossBars;
 import com.mejta.mejtacore.chat.ChatManager;
 import com.mejta.mejtacore.commands.ServerCommands;
 import com.mejta.mejtacore.core.MejtaCore;
@@ -96,13 +98,16 @@ import com.mejta.mejtacore.storage.RecordLogs;
  * <h2>API version 10 (MejtaCore 2.1.0)</h2>
  * Decimal permission scaling ({@code getDouble}/{@code getMinDouble}), unified rank permissions sync, automatic
  * legacy rank file migration, and shared expanded Ender Chest service ({@link #enderChests()}).
+ *
+ * <h2>API version 11 (MejtaCore 2.2.0)</h2>
+ * Shared server-wide Boss-Bar Event service ({@link #bossBars()}) and unlockable chat tags ({@link ChatService#chatTag}).
  */
 public final class MejtaCoreAPI {
 	/**
 	 * Version of the public API contract. Incremented when the API changes in a way addons may need
 	 * to check for. Addons should prefer a {@code fabric.mod.json} version range on {@code mejtacore}.
 	 */
-	public static final int API_VERSION = 10;
+	public static final int API_VERSION = 11;
 
 	private MejtaCoreAPI() {
 	}
@@ -328,5 +333,14 @@ public final class MejtaCoreAPI {
 	 */
 	public static EnderChestService enderChests() {
 		return EnderChests.get();
+	}
+
+	/**
+	 * Shared server-wide Boss-Bar Event service for key-alls, community goals, and server restarts.
+	 *
+	 * @since API version 11
+	 */
+	public static BossBarService bossBars() {
+		return BossBars.get();
 	}
 }

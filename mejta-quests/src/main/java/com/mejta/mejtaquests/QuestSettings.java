@@ -26,8 +26,55 @@ public final class QuestSettings {
 	public static final Setting<Boolean> AUDIT_CLAIMS = Setting.bool("audit.claims", true)
 			.describedAs("Record every quest reward claim in MejtaCore's shared audit log");
 
+	// ---- Difficulty tier crates & coin bonuses ----
+
+	public static final Setting<String> REWARD_EASY_CRATE = Setting.string("reward.easy_crate", "explorer")
+			.describedAs("Default MejtaCrates crate ID awarded for EASY quests when reward_crate is blank");
+
+	public static final Setting<String> REWARD_MEDIUM_CRATE = Setting.string("reward.medium_crate", "heroic")
+			.describedAs("Default MejtaCrates crate ID awarded for MEDIUM quests when reward_crate is blank");
+
+	public static final Setting<String> REWARD_HARD_CRATE = Setting.string("reward.hard_crate", "mythic")
+			.describedAs("Default MejtaCrates crate ID awarded for HARD quests when reward_crate is blank");
+
+	public static final Setting<Integer> REWARD_COIN_BONUS_EASY = Setting.integer("reward.coin_bonus_easy", 50, 0, 1_000_000)
+			.describedAs("Bonus coins deposited via MejtaEconomy when claiming an EASY quest (0 = off)");
+
+	public static final Setting<Integer> REWARD_COIN_BONUS_MEDIUM = Setting.integer("reward.coin_bonus_medium", 150, 0, 1_000_000)
+			.describedAs("Bonus coins deposited via MejtaEconomy when claiming a MEDIUM quest (0 = off)");
+
+	public static final Setting<Integer> REWARD_COIN_BONUS_HARD = Setting.integer("reward.coin_bonus_hard", 300, 0, 1_000_000)
+			.describedAs("Bonus coins deposited via MejtaEconomy when claiming a HARD quest (0 = off)");
+
+	// ---- Daily streak bonuses ----
+
+	public static final Setting<String> STREAK_DAY3_CRATE = Setting.string("streak.day3_crate", "explorer")
+			.describedAs("Bonus MejtaCrates crate key awarded on reaching a 3-day daily completion streak");
+
+	public static final Setting<String> STREAK_DAY7_CRATE = Setting.string("streak.day7_crate", "mythic")
+			.describedAs("Bonus MejtaCrates crate key awarded on reaching a 7-day daily completion streak (and every 7 days)");
+
+	// ---- Party / co-op weekly community goal ----
+
+	public static final Setting<Boolean> COMMUNITY_ENABLED = Setting.bool("community.enabled", true)
+			.describedAs("Enable the server-wide weekly co-op Community Goal");
+
+	public static final Setting<Boolean> COMMUNITY_BOSSBAR = Setting.bool("community.bossbar", true)
+			.describedAs("Show live weekly Community Goal progress on a server-wide boss bar");
+
+	public static final Setting<String> COMMUNITY_REWARD_COMMAND = Setting.string("community.reward_command", "crates giveall {crate} 1")
+			.describedAs("Console command run when the weekly Community Goal completes ({crate} = community.reward_crate)");
+
+	public static final Setting<String> COMMUNITY_REWARD_CRATE = Setting.string("community.reward_crate", "mythic")
+			.describedAs("Crate ID substituted into {crate} for the weekly Community Goal reward");
+
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
-			.add(ENABLED, DAILY_COUNT, WEEKLY_COUNT, NOTIFY_COMPLETION, AUDIT_CLAIMS)
+			.add(
+					ENABLED, DAILY_COUNT, WEEKLY_COUNT, NOTIFY_COMPLETION, AUDIT_CLAIMS,
+					REWARD_EASY_CRATE, REWARD_MEDIUM_CRATE, REWARD_HARD_CRATE,
+					REWARD_COIN_BONUS_EASY, REWARD_COIN_BONUS_MEDIUM, REWARD_COIN_BONUS_HARD,
+					STREAK_DAY3_CRATE, STREAK_DAY7_CRATE,
+					COMMUNITY_ENABLED, COMMUNITY_BOSSBAR, COMMUNITY_REWARD_COMMAND, COMMUNITY_REWARD_CRATE)
 			.rawSection(QUESTS_SECTION, QuestDefaults::defaultPoolJson)
 			.build();
 

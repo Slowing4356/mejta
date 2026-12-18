@@ -10,17 +10,22 @@ import com.mojang.authlib.GameProfile;
 
 import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
+import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacrates.CrateService;
+import com.mejta.mejtacrates.KeyAllScheduler;
 import com.mejta.mejtacrates.KeyItems;
 import com.mejta.mejtacrates.MejtaCrates;
 import com.mejta.mejtacrates.data.Crate;
@@ -28,6 +33,7 @@ import com.mejta.mejtacrates.data.CrateStore;
 import com.mejta.mejtacrates.data.PlayerKeys;
 import com.mejta.mejtacrates.data.Reward;
 import com.mejta.mejtacrates.util.ItemJson;
+import com.mejta.mejtacrates.world.CrateHolograms;
 
 /**
  * Server game test: a headless server with MejtaCore and MejtaCrates opens a crate with a fake player and
@@ -117,6 +123,28 @@ public class MejtaCratesGameTest {
 		service.onJoin(player);
 		helper.assertValueEqual(keys(store, crate), 6, Component.literal("name keys are never added twice"));
 		helper.assertTrue(store.byName(NAME).isEmpty(), Component.literal("name file removed"));
+
+		// Hologram spawns above placed crate block and cleans up on removal.
+		BlockPos cratePos = helper.absolutePos(new BlockPos(1, 2, 1));
+		String dim = level.dimension().identifier().toString();
+		CrateStore.CrateBlock crateBlock = new CrateStore.CrateBlock(dim, cratePos.getX(), cratePos.getY(), cratePos.getZ(), crate.id());
+		store.putBlock(crateBlock);
+		MejtaCrates.holograms().onBlockSet(crateBlock);
+		List<? extends Display.TextDisplay> spawnedHolos = level.getEntities(EntityType.TEXT_DISPLAY,
+				e -> CrateHolograms.shouldCleanup(e.entityTags(), crate.id()));
+		helper.assertValueEqual(spawnedHolos.size(), 1, Component.literal("hologram spawned above crate block"));
+		store.removeBlock(dim, cratePos.getX(), cratePos.getY(), cratePos.getZ());
+		MejtaCrates.holograms().onBlockRemoved(dim, cratePos.getX(), cratePos.getY(), cratePos.getZ());
+		List<? extends Display.TextDisplay> remainingHolos = level.getEntities(EntityType.TEXT_DISPLAY,
+				e -> CrateHolograms.shouldCleanup(e.entityTags(), crate.id()));
+		helper.assertValueEqual(remainingHolos.size(), 0, Component.literal("hologram cleaned up on removal"));
+
+		// Key-all countdown shows boss bar and removes it when cancelled.
+		KeyAllScheduler keyAll = MejtaCrates.keyAllScheduler();
+		helper.assertTrue(keyAll.startManual(30), Component.literal("manual key-all started"));
+		helper.assertTrue(MejtaCoreAPI.bossBars().isActive(KeyAllScheduler.BOSS_BAR_ID), Component.literal("key-all boss bar active"));
+		helper.assertTrue(keyAll.cancelCountdown(), Component.literal("manual key-all cancelled"));
+		helper.assertTrue(!MejtaCoreAPI.bossBars().isActive(KeyAllScheduler.BOSS_BAR_ID), Component.literal("key-all boss bar removed"));
 
 		store.delete(crate.id());
 		helper.succeed();

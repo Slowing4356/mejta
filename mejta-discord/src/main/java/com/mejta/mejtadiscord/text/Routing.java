@@ -6,7 +6,8 @@ import java.util.Optional;
 
 /**
  * Notification channel to webhook routes, from a setting such as
- * {@code "mejtaac.enforcement=kicks; mejtaac.*=alerts; *=default"}. The first matching rule wins;
+ * {@code "mejtaac.enforcement=kicks; mejtaac.*=alerts; *=default"} (rules separated by {@code ';'},
+ * {@code ','}, or newlines). The first matching rule wins;
  * {@code prefix.*} matches the prefix and anything below it, {@code *} matches every channel, and the
  * target {@code none} sends a channel nowhere. Channels without a matching rule are not sent.
  */
@@ -37,7 +38,7 @@ public final class Routing {
 	public static Routing parse(String text) {
 		List<Rule> rules = new ArrayList<>();
 		List<String> problems = new ArrayList<>();
-		for (String part : text.split("[;\\n]")) {
+		for (String part : text.split("[;,\\n]")) {
 			String rule = part.strip();
 			if (rule.isEmpty()) {
 				continue;

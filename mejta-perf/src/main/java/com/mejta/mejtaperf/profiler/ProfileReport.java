@@ -89,6 +89,8 @@ public final class ProfileReport {
 			out.append("Note:      ").append(tree.truncated()).append(" sample(s) were cut short because the call tree reached ")
 					.append(CallTree.MAX_NODES).append(" nodes.\n");
 		}
+		Attribution.detectWorldgenSpike(summary).ifPresent(spike ->
+				out.append("Warning:   ").append(spike.message()).append('\n'));
 		out.append("\nPercentages are shares of the samples in which the server thread was working.\n");
 
 		out.append("\nTime by mod\n-----------\n");

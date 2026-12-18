@@ -90,6 +90,8 @@ public final class Scoreboards {
 	public void tick(MinecraftServer server) {
 		if (server.getTickCount() % UPDATE_TICKS == 0) {
 			update(server);
+		} else {
+			TabHeaderFooter.tick(server, config);
 		}
 	}
 

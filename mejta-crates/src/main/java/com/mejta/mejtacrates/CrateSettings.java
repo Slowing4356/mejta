@@ -54,11 +54,19 @@ public final class CrateSettings {
 	public static final Setting<String> KEYALL_BROADCAST_MESSAGE = Setting.string("keyall.broadcast_message", "Key-all in {time}!")
 			.describedAs("Broadcast format for key-all countdown reminders ({time} is replaced with the remaining time)");
 
+	public static final Setting<Boolean> HOLOGRAM_ENABLED = Setting.bool("hologram.enabled", true)
+			.describedAs("Show a floating hologram label above placed crate blocks");
+	public static final Setting<Boolean> HOLOGRAM_PARTICLES = Setting.bool("hologram.particles", true)
+			.describedAs("Spawn subtle floating particle rings around active crate blocks when players are nearby");
+	public static final Setting<Boolean> HOLOGRAM_FIREWORKS = Setting.bool("hologram.fireworks", true)
+			.describedAs("Spawn a harmless cosmetic firework burst when a player wins a crate reward");
+
 	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
 			.add(ANIMATION, ANIMATION_TICKS, SOUNDS, OPEN_FROM_MENU, PHYSICAL_OPEN_ANYWHERE, NOTIFY_KEYS, BROADCAST_CHANCE, AUDIT_OPENINGS,
 					CLAIM_ENABLED, CLAIM_PHYSICAL,
 					KEYALL_ENABLED, KEYALL_INTERVAL_MINUTES, KEYALL_COUNTDOWN_MINUTES, KEYALL_CRATE, KEYALL_AMOUNT, KEYALL_PHYSICAL,
-					KEYALL_BROADCAST_MESSAGE)
+					KEYALL_BROADCAST_MESSAGE,
+					HOLOGRAM_ENABLED, HOLOGRAM_PARTICLES, HOLOGRAM_FIREWORKS)
 			.rawSection(CLAIMS_SECTION, CrateSettings::defaultClaimsJson)
 			.migration(1, data -> {
 				data.remove("claim.basic.crate");

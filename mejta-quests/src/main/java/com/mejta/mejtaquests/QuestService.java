@@ -7,16 +7,20 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToIntBiFunction;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 
@@ -32,22 +36,27 @@ import net.minecraft.stats.ServerStatsCounter;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtacore.api.config.ConfigHandle;
+import com.mejta.mejtacore.api.economy.EconomyResult;
+import com.mejta.mejtacore.api.economy.EconomyService;
 import com.mejta.mejtaquests.data.PlayerQuestData;
 import com.mejta.mejtaquests.data.QuestCycle;
 import com.mejta.mejtaquests.data.QuestDefaults;
 import com.mejta.mejtaquests.data.QuestDefinition;
+import com.mejta.mejtaquests.data.QuestDifficulty;
 import com.mejta.mejtaquests.data.QuestPeriod;
 import com.mejta.mejtaquests.data.QuestSelector;
 import com.mejta.mejtaquests.data.QuestType;
 
 /**
  * Core quest lifecycle service: loads the quest pool from config, rotates active daily/weekly quests
- * deterministically, tracks player progress, and executes idempotent write-ahead reward claims.
+ * deterministically, tracks player progress, handles daily streaks and rerolls, and executes idempotent
+ * write-ahead reward claims.
  */
 public final class QuestService {
 	public enum ClaimOutcome {
@@ -59,15 +68,87 @@ public final class QuestService {
 		DISABLED
 	}
 
+	public enum RerollOutcome {
+		REROLLED,
+		NO_REROLLS_LEFT,
+		NOT_DAILY,
+		NOT_ACTIVE,
+		ALREADY_COMPLETED,
+		NO_ALTERNATIVES,
+		SAVE_FAILED,
+		DISABLED
+	}
+
+	public record RerollResult(
+			RerollOutcome outcome,
+			QuestDefinition replaced,
+			QuestDefinition replacement,
+			int remainingRerolls,
+			int maxRerolls) {
+	}
+
 	/** Abstraction over reward delivery so unit tests can verify claims without a live MinecraftServer. */
 	@FunctionalInterface
 	public interface RewardExecutor {
 		void deliver(QuestDefinition quest, UUID playerId, String playerName, boolean cratesActive);
 	}
 
+	/** Callback invoked when a daily quest claim completes all active daily quests and advances the streak. */
+	@FunctionalInterface
+	public interface StreakExecutor {
+		void onStreakMilestone(int newStreak, Optional<String> bonusCrate, UUID playerId, String playerName, boolean cratesActive);
+	}
+
+	/** Bridge over MejtaCore's optional economy service so coin bonuses work with zero hard dependency. */
+	public interface EconomyBridge {
+		boolean isAvailable();
+
+		boolean depositCoins(UUID playerId, long wholeCoins, String reason);
+	}
+
 	public static final String PERM_DAILY_EXTRA = "mejtaquests.daily.extra";
 	public static final String PERM_WEEKLY_EXTRA = "mejtaquests.weekly.extra";
+	public static final String PERM_REROLL = "mejtaquests.reroll";
 	public static final String FISH_CAUGHT_TARGET = "minecraft:fish_caught";
+
+	private static final StreakExecutor NO_OP_STREAK = (streak, crate, id, name, crates) -> {
+	};
+
+	private static final EconomyBridge NO_ECONOMY = new EconomyBridge() {
+		@Override
+		public boolean isAvailable() {
+			return false;
+		}
+
+		@Override
+		public boolean depositCoins(UUID playerId, long wholeCoins, String reason) {
+			return false;
+		}
+	};
+
+	private static final EconomyBridge MEJTACORE_ECONOMY = new EconomyBridge() {
+		@Override
+		public boolean isAvailable() {
+			return MejtaCoreAPI.economy().isAvailable();
+		}
+
+		@Override
+		public boolean depositCoins(UUID playerId, long wholeCoins, String reason) {
+			if (wholeCoins <= 0) {
+				return false;
+			}
+			EconomyService eco = MejtaCoreAPI.economy();
+			if (!eco.isAvailable()) {
+				return false;
+			}
+			long minor = toMinorUnits(wholeCoins, eco.fractionDigits());
+			if (minor <= 0) {
+				return false;
+			}
+			EconomyResult res = eco.deposit(playerId, minor, MejtaQuests.ID, reason);
+			return res.success();
+		}
+	};
 
 	private final QuestStore store;
 	private final ConfigHandle config;
@@ -75,7 +156,9 @@ public final class QuestService {
 	private final Clock clock;
 	private final BooleanSupplier cratesActiveSupplier;
 	private final Supplier<Path> cratesDirSupplier;
-	private final ToIntBiFunction<UUID, String> extraSlotsLookup;
+	private final ToIntBiFunction<UUID, String> permIntLookup;
+	private final EconomyBridge economyBridge;
+	private final CommunityGoalService communityGoal;
 
 	private volatile List<QuestDefinition> pool = List.of();
 	/** Per-player baseline snapshots of crafted/used stat counters for CRAFT_OR_COOK delta tracking. */
@@ -87,11 +170,13 @@ public final class QuestService {
 		this(store, config, log, Clock.systemUTC(),
 				() -> MejtaCoreAPI.isAddonActive("mejtacrates"),
 				() -> MejtaCoreAPI.dataDirectory("mejtacrates").resolve("store").resolve("crates"),
-				(playerId, prefix) -> Math.max(0, MejtaCoreAPI.permissions().getInt(playerId, prefix, 0)));
+				(playerId, prefix) -> Math.max(0, MejtaCoreAPI.permissions().getInt(playerId, prefix, 0)),
+				MEJTACORE_ECONOMY,
+				new CommunityGoalService(store.raw(), config, log));
 	}
 
 	public QuestService(QuestStore store, ConfigHandle config, Logger log, Clock clock, BooleanSupplier cratesActiveSupplier) {
-		this(store, config, log, clock, cratesActiveSupplier, () -> null, (playerId, prefix) -> 0);
+		this(store, config, log, clock, cratesActiveSupplier, () -> null, (playerId, prefix) -> 0, NO_ECONOMY, null);
 	}
 
 	public QuestService(
@@ -101,14 +186,38 @@ public final class QuestService {
 			Clock clock,
 			BooleanSupplier cratesActiveSupplier,
 			Supplier<Path> cratesDirSupplier,
-			ToIntBiFunction<UUID, String> extraSlotsLookup) {
+			ToIntBiFunction<UUID, String> permIntLookup) {
+		this(store, config, log, clock, cratesActiveSupplier, cratesDirSupplier, permIntLookup, NO_ECONOMY, null);
+	}
+
+	public QuestService(
+			QuestStore store,
+			ConfigHandle config,
+			Logger log,
+			Clock clock,
+			BooleanSupplier cratesActiveSupplier,
+			Supplier<Path> cratesDirSupplier,
+			ToIntBiFunction<UUID, String> permIntLookup,
+			EconomyBridge economyBridge,
+			CommunityGoalService communityGoal) {
 		this.store = Objects.requireNonNull(store, "store");
 		this.config = Objects.requireNonNull(config, "config");
 		this.log = Objects.requireNonNull(log, "log");
 		this.clock = Objects.requireNonNull(clock, "clock");
 		this.cratesActiveSupplier = Objects.requireNonNull(cratesActiveSupplier, "cratesActiveSupplier");
 		this.cratesDirSupplier = Objects.requireNonNull(cratesDirSupplier, "cratesDirSupplier");
-		this.extraSlotsLookup = Objects.requireNonNull(extraSlotsLookup, "extraSlotsLookup");
+		this.permIntLookup = Objects.requireNonNull(permIntLookup, "permIntLookup");
+		this.economyBridge = economyBridge == null ? NO_ECONOMY : economyBridge;
+		this.communityGoal = communityGoal != null ? communityGoal : new CommunityGoalService(
+				store.raw(), config, log, clock, (cmd, g, crate, s) -> {}, n -> {}, new CommunityGoalService.BossBarBridge() {
+					@Override
+					public void show(MinecraftServer s, String id, Component t, float p, net.minecraft.world.BossEvent.BossBarColor c) {
+					}
+
+					@Override
+					public void remove(String id) {
+					}
+				});
 		reloadPool();
 	}
 
@@ -118,6 +227,10 @@ public final class QuestService {
 
 	public ConfigHandle config() {
 		return config;
+	}
+
+	public CommunityGoalService communityGoal() {
+		return communityGoal;
 	}
 
 	public Instant now() {
@@ -130,6 +243,10 @@ public final class QuestService {
 
 	public boolean isCratesActive() {
 		return cratesActiveSupplier.getAsBoolean();
+	}
+
+	public boolean isEconomyAvailable() {
+		return economyBridge.isAvailable();
 	}
 
 	/** Parses the {@code "quests"} raw JSON section from config into the active quest pool. */
@@ -169,10 +286,125 @@ public final class QuestService {
 		return pool.size();
 	}
 
+	// ---------------------------------------------------------------- crate & coin reward resolution
+
+	/** Returns the configured MejtaCrates crate ID for {@code difficulty}. */
+	public String crateForDifficulty(QuestDifficulty difficulty) {
+		String raw = switch (Objects.requireNonNull(difficulty, "difficulty")) {
+			case EASY -> config.get(QuestSettings.REWARD_EASY_CRATE);
+			case MEDIUM -> config.get(QuestSettings.REWARD_MEDIUM_CRATE);
+			case HARD -> config.get(QuestSettings.REWARD_HARD_CRATE);
+		};
+		String fallback = switch (difficulty) {
+			case EASY -> "explorer";
+			case MEDIUM -> "heroic";
+			case HARD -> "mythic";
+		};
+		return raw == null || raw.isBlank() ? fallback : raw.trim().toLowerCase(Locale.ROOT);
+	}
+
 	/**
-	 * Validates every quest in the loaded pool that references a MejtaCrates crate (via {@code reward_crate}
-	 * or {@code crates give <player> <crateId> ...}) against existing crate JSON files in MejtaCrates' data store.
-	 * Does nothing if MejtaCrates is not active. Returns a list of missing crate warnings (empty if all valid).
+	 * Resolves the MejtaCrates crate ID for {@code quest}: explicit {@code reward_crate}, crate parsed
+	 * from {@code reward_command}, or the difficulty tier crate when both are blank.
+	 */
+	public Optional<String> resolveCrateId(QuestDefinition quest) {
+		if (quest.hasRewardCrate()) {
+			return Optional.of(quest.rewardCrate());
+		}
+		Optional<String> fromCmd = quest.referencedCrateId();
+		if (fromCmd.isPresent()) {
+			return fromCmd;
+		}
+		if (quest.rewardCommand().isEmpty()) {
+			return Optional.of(crateForDifficulty(quest.difficulty()));
+		}
+		return Optional.empty();
+	}
+
+	/** Formats the console reward command for {@code quest}, resolving blank crate to the difficulty tier crate. */
+	public String resolveRewardCommand(QuestDefinition quest, String playerName, String playerUuid) {
+		if (quest.hasRewardCrate() || !quest.rewardCommand().isEmpty()) {
+			return quest.formatRewardCommand(playerName, playerUuid);
+		}
+		String crateId = crateForDifficulty(quest.difficulty());
+		return "crates give " + playerName + " " + crateId + " " + quest.rewardAmount();
+	}
+
+	/** Returns the configured whole-coin bonus for {@code difficulty} (0 = disabled). */
+	public int coinBonusForDifficulty(QuestDifficulty difficulty) {
+		return switch (Objects.requireNonNull(difficulty, "difficulty")) {
+			case EASY -> Math.max(0, config.get(QuestSettings.REWARD_COIN_BONUS_EASY));
+			case MEDIUM -> Math.max(0, config.get(QuestSettings.REWARD_COIN_BONUS_MEDIUM));
+			case HARD -> Math.max(0, config.get(QuestSettings.REWARD_COIN_BONUS_HARD));
+		};
+	}
+
+	/** Converts whole currency units to MejtaCore minor units for the given {@code fractionDigits}. */
+	public static long toMinorUnits(long wholeCoins, int fractionDigits) {
+		if (wholeCoins <= 0) {
+			return 0L;
+		}
+		int digits = Math.max(0, Math.min(fractionDigits, 6));
+		long scale = 1L;
+		for (int i = 0; i < digits; i++) {
+			scale *= 10L;
+		}
+		try {
+			return Math.multiplyExact(wholeCoins, scale);
+		} catch (ArithmeticException e) {
+			return Long.MAX_VALUE;
+		}
+	}
+
+	/** Deposits the configured coin bonus for {@code quest} if economy is available and bonus > 0. */
+	public boolean depositCoinBonus(QuestDefinition quest, UUID playerId) {
+		if (playerId == null || !economyBridge.isAvailable()) {
+			return false;
+		}
+		int coins = coinBonusForDifficulty(quest.difficulty());
+		if (coins <= 0) {
+			return false;
+		}
+		return economyBridge.depositCoins(playerId, coins, "quest reward: " + quest.id());
+	}
+
+	/** Crisp reward summary shown in menus and chat, e.g. {@code "1x Heroic Key + 150 Coins"}. */
+	public String formatRewardDisplay(QuestDefinition quest) {
+		String base;
+		if (quest.targetsMejtaCrates() && !isCratesActive() && quest.hasFallbackItem()) {
+			base = quest.fallbackCount() + "x " + prettyName(quest.fallbackItem());
+		} else {
+			Optional<String> crateId = resolveCrateId(quest);
+			if (crateId.isPresent()) {
+				int amount = quest.rewardAmount();
+				base = amount + "x " + prettyName(crateId.get()) + (amount == 1 ? " Key" : " Keys");
+			} else {
+				base = quest.rewardLabel();
+			}
+		}
+		int coins = coinBonusForDifficulty(quest.difficulty());
+		if (isEconomyAvailable() && coins > 0) {
+			return base + " + " + coins + " Coins";
+		}
+		return base;
+	}
+
+	/** Returns the bonus crate ID for {@code streak} (day 3 and every 7-day milestone), or empty. */
+	public Optional<String> streakRewardCrate(int streak) {
+		if (streak == 3) {
+			String crate = config.get(QuestSettings.STREAK_DAY3_CRATE);
+			return crate == null || crate.isBlank() ? Optional.empty() : Optional.of(crate.trim().toLowerCase(Locale.ROOT));
+		}
+		if (streak > 0 && streak % 7 == 0) {
+			String crate = config.get(QuestSettings.STREAK_DAY7_CRATE);
+			return crate == null || crate.isBlank() ? Optional.empty() : Optional.of(crate.trim().toLowerCase(Locale.ROOT));
+		}
+		return Optional.empty();
+	}
+
+	/**
+	 * Validates every quest in the loaded pool that references a MejtaCrates crate against existing crate
+	 * JSON files in MejtaCrates' data store. Does nothing if MejtaCrates is not active.
 	 */
 	public List<String> validateCrates() {
 		if (!isCratesActive()) {
@@ -190,7 +422,7 @@ public final class QuestService {
 		}
 		List<String> missing = new ArrayList<>();
 		for (QuestDefinition quest : pool) {
-			Optional<String> crateIdOpt = quest.referencedCrateId();
+			Optional<String> crateIdOpt = resolveCrateId(quest);
 			if (crateIdOpt.isEmpty()) {
 				continue;
 			}
@@ -219,11 +451,26 @@ public final class QuestService {
 	}
 
 	public int extraDailySlots(UUID playerId) {
-		return playerId == null ? 0 : Math.max(0, extraSlotsLookup.applyAsInt(playerId, PERM_DAILY_EXTRA));
+		return playerId == null ? 0 : Math.max(0, permIntLookup.applyAsInt(playerId, PERM_DAILY_EXTRA));
 	}
 
 	public int extraWeeklySlots(UUID playerId) {
-		return playerId == null ? 0 : Math.max(0, extraSlotsLookup.applyAsInt(playerId, PERM_WEEKLY_EXTRA));
+		return playerId == null ? 0 : Math.max(0, permIntLookup.applyAsInt(playerId, PERM_WEEKLY_EXTRA));
+	}
+
+	public int maxRerolls(UUID playerId) {
+		return playerId == null ? 0 : Math.max(0, permIntLookup.applyAsInt(playerId, PERM_REROLL));
+	}
+
+	public int remainingRerolls(UUID playerId) {
+		int max = maxRerolls(playerId);
+		if (playerId == null || max <= 0) {
+			return 0;
+		}
+		String today = currentDailyPeriod();
+		PlayerQuestData data = store.peek(playerId, today, currentWeeklyPeriod());
+		int used = today.equals(data.rerollDay()) ? data.rerollsUsed() : 0;
+		return Math.max(0, max - used);
 	}
 
 	public List<QuestDefinition> activeDaily() {
@@ -234,10 +481,53 @@ public final class QuestService {
 		return QuestSelector.select(pool, QuestCycle.WEEKLY, currentWeeklyPeriod(), config.get(QuestSettings.WEEKLY_COUNT));
 	}
 
-	/** Active daily quests for {@code playerId}, including any rank bonus slots ({@code mejtaquests.daily.extra.<n>}). */
+	/** Active daily quests for {@code playerId}, applying rank bonus slots and any daily rerolls. */
 	public List<QuestDefinition> activeDailyFor(UUID playerId) {
-		int count = config.get(QuestSettings.DAILY_COUNT) + extraDailySlots(playerId);
-		return QuestSelector.select(pool, QuestCycle.DAILY, currentDailyPeriod(), count);
+		String dailyPeriod = currentDailyPeriod();
+		int baseCount = config.get(QuestSettings.DAILY_COUNT) + extraDailySlots(playerId);
+		List<QuestDefinition> ordered = QuestSelector.select(pool, QuestCycle.DAILY, dailyPeriod, pool.size());
+		if (ordered.isEmpty() || baseCount <= 0) {
+			return List.of();
+		}
+		int count = Math.min(baseCount, ordered.size());
+		List<QuestDefinition> active = new ArrayList<>(ordered.subList(0, count));
+		if (playerId == null) {
+			return List.copyOf(active);
+		}
+		PlayerQuestData data = store.peek(playerId, dailyPeriod, currentWeeklyPeriod());
+		if (!dailyPeriod.equals(data.rerollDay()) || data.rerolledIds().isEmpty()) {
+			return List.copyOf(active);
+		}
+		Set<String> excluded = new HashSet<>(data.rerolledIds());
+		Set<String> activeIds = active.stream().map(QuestDefinition::id).collect(Collectors.toSet());
+		int nextCandidateIdx = count;
+		for (String replacedId : data.rerolledIds()) {
+			int slotIdx = -1;
+			for (int i = 0; i < active.size(); i++) {
+				if (active.get(i).id().equals(replacedId)) {
+					slotIdx = i;
+					break;
+				}
+			}
+			if (slotIdx < 0) {
+				continue;
+			}
+			QuestDefinition replacement = null;
+			while (nextCandidateIdx < ordered.size()) {
+				QuestDefinition candidate = ordered.get(nextCandidateIdx++);
+				if (!activeIds.contains(candidate.id()) && !excluded.contains(candidate.id())) {
+					replacement = candidate;
+					break;
+				}
+			}
+			if (replacement == null) {
+				break;
+			}
+			activeIds.remove(replacedId);
+			activeIds.add(replacement.id());
+			active.set(slotIdx, replacement);
+		}
+		return List.copyOf(active);
 	}
 
 	/** Active weekly quests for {@code playerId}, including any rank bonus slots ({@code mejtaquests.weekly.extra.<n>}). */
@@ -305,6 +595,7 @@ public final class QuestService {
 			return;
 		}
 		recordCountable(player, QuestType.MINING, blockId, 1);
+		communityGoal.recordProgress(QuestType.MINING, blockId, 1, player.level().getServer());
 	}
 
 	public void onMobKilled(ServerPlayer player, String entityId) {
@@ -312,6 +603,7 @@ public final class QuestService {
 			return;
 		}
 		recordCountable(player, QuestType.MOB_KILL, entityId, 1);
+		communityGoal.recordProgress(QuestType.MOB_KILL, entityId, 1, player.level().getServer());
 	}
 
 	public void onBiomeVisited(ServerPlayer player, String biomeId) {
@@ -319,6 +611,7 @@ public final class QuestService {
 			return;
 		}
 		recordBiome(player.getUUID(), player.getGameProfile().name(), biomeId, player);
+		communityGoal.recordBiomeVisit(player.getUUID(), biomeId, player.level().getServer());
 	}
 
 	/** Pure progress helper for countable events (mining, cooking/crafting, mob hunting, fishing); testable without a live player. */
@@ -412,7 +705,6 @@ public final class QuestService {
 	public void onPlayerJoin(ServerPlayer player) {
 		statSnapshots.put(player.getUUID(), captureCookCraftStats(player));
 		fishSnapshots.put(player.getUUID(), captureFishCaughtStat(player));
-		// Remind if they have unclaimed rewards.
 		if (isEnabled() && MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
 			long ready = countClaimable(player);
 			if (ready > 0) {
@@ -438,29 +730,35 @@ public final class QuestService {
 		if (!isEnabled() || server == null) {
 			return;
 		}
+		CommunityGoalService.GoalState goal = communityGoal.isEnabled() ? communityGoal.currentGoal() : null;
+		boolean goalActive = goal != null && !goal.completed();
+		boolean goalBiome = goalActive && goal.type() == QuestType.BIOME_EXPLORE;
+		boolean goalCook = goalActive && goal.type() == QuestType.CRAFT_OR_COOK;
+		boolean goalFish = goalActive && goal.type() == QuestType.FISH_CAUGHT;
+
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			if (!MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
 				continue;
 			}
 			List<QuestDefinition> active = activeQuestsFor(player);
-			boolean hasBiomeQuests = active.stream().anyMatch(q -> q.type() == QuestType.BIOME_EXPLORE);
-			boolean hasCookQuests = active.stream().anyMatch(q -> q.type() == QuestType.CRAFT_OR_COOK);
-			boolean hasFishQuests = active.stream().anyMatch(q -> q.type() == QuestType.FISH_CAUGHT);
+			boolean hasBiomeQuests = goalBiome || active.stream().anyMatch(q -> q.type() == QuestType.BIOME_EXPLORE);
+			boolean hasCookQuests = goalCook || active.stream().anyMatch(q -> q.type() == QuestType.CRAFT_OR_COOK);
+			boolean hasFishQuests = goalFish || active.stream().anyMatch(q -> q.type() == QuestType.FISH_CAUGHT);
 			if (hasBiomeQuests) {
 				player.level().getBiome(player.blockPosition()).unwrapKey()
 						.map(k -> k.identifier().toString())
 						.ifPresent(biomeId -> onBiomeVisited(player, biomeId));
 			}
 			if (hasCookQuests) {
-				pollCookCraftDeltas(player);
+				pollCookCraftDeltas(player, server);
 			}
 			if (hasFishQuests) {
-				pollFishDeltas(player);
+				pollFishDeltas(player, server);
 			}
 		}
 	}
 
-	private void pollFishDeltas(ServerPlayer player) {
+	private void pollFishDeltas(ServerPlayer player, MinecraftServer server) {
 		int current = captureFishCaughtStat(player);
 		Integer previous = fishSnapshots.put(player.getUUID(), current);
 		if (previous == null) {
@@ -469,6 +767,7 @@ public final class QuestService {
 		int delta = current - previous;
 		if (delta > 0) {
 			recordCountable(player, QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta);
+			communityGoal.recordProgress(QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta, server);
 		}
 	}
 
@@ -476,7 +775,7 @@ public final class QuestService {
 		return player.getStats().getValue(Stats.CUSTOM.get(Stats.FISH_CAUGHT));
 	}
 
-	private void pollCookCraftDeltas(ServerPlayer player) {
+	private void pollCookCraftDeltas(ServerPlayer player, MinecraftServer server) {
 		Map<String, Integer> current = captureCookCraftStats(player);
 		Map<String, Integer> previous = statSnapshots.put(player.getUUID(), current);
 		if (previous == null) {
@@ -488,32 +787,35 @@ public final class QuestService {
 			int delta = entry.getValue() - prev;
 			if (delta > 0) {
 				recordCountable(player, QuestType.CRAFT_OR_COOK, itemId, delta);
+				communityGoal.recordProgress(QuestType.CRAFT_OR_COOK, itemId, delta, server);
 			}
 		}
 	}
 
 	/**
-	 * Reads current crafted/cooked stat counters for all registered items matching active {@link QuestType#CRAFT_OR_COOK}
-	 * quests. Uses {@code Stats.ITEM_CRAFTED} (which vanilla updates for crafting tables, furnaces, smokers, and
-	 * campfires) plus {@code Stats.ITEM_USED} for modded {@code farmersdelight:*} meals in case a modded cooking pot
-	 * bypasses vanilla crafted stats.
+	 * Reads current crafted/used stat counters for all registered items matching active {@link QuestType#CRAFT_OR_COOK}
+	 * quests or an active {@link QuestType#CRAFT_OR_COOK} community goal.
 	 */
 	private Map<String, Integer> captureCookCraftStats(ServerPlayer player) {
 		List<QuestDefinition> cookQuests = activeQuestsFor(player).stream()
 				.filter(q -> q.type() == QuestType.CRAFT_OR_COOK)
 				.toList();
-		if (cookQuests.isEmpty()) {
+		CommunityGoalService.GoalState goal = communityGoal.isEnabled() ? communityGoal.currentGoal() : null;
+		boolean matchCommunity = goal != null && !goal.completed() && goal.type() == QuestType.CRAFT_OR_COOK;
+		if (cookQuests.isEmpty() && !matchCommunity) {
 			return Map.of();
 		}
 		ServerStatsCounter stats = player.getStats();
 		Map<String, Integer> snapshot = new HashMap<>();
 		for (Identifier key : BuiltInRegistries.ITEM.keySet()) {
 			String id = key.toString();
-			boolean matched = false;
-			for (QuestDefinition q : cookQuests) {
-				if (q.matchesTarget(id)) {
-					matched = true;
-					break;
+			boolean matched = matchCommunity && goal.matchesTarget(id);
+			if (!matched) {
+				for (QuestDefinition q : cookQuests) {
+					if (q.matchesTarget(id)) {
+						matched = true;
+						break;
+					}
 				}
 			}
 			if (!matched) {
@@ -534,6 +836,93 @@ public final class QuestService {
 		return snapshot;
 	}
 
+	private void refreshStatBaselinesAfterReroll(ServerPlayer player) {
+		UUID id = player.getUUID();
+		Map<String, Integer> freshCook = captureCookCraftStats(player);
+		statSnapshots.compute(id, (k, existing) -> {
+			if (existing == null) {
+				return freshCook;
+			}
+			Map<String, Integer> merged = new HashMap<>(existing);
+			freshCook.forEach(merged::putIfAbsent);
+			return merged;
+		});
+		fishSnapshots.putIfAbsent(id, captureFishCaughtStat(player));
+	}
+
+	// ---------------------------------------------------------------- rerolling daily quests
+
+	/** Rerolls an uncompleted active daily quest for a live player and refreshes stat baselines. */
+	public RerollResult reroll(ServerPlayer player, String questId) {
+		RerollResult result = reroll(player.getUUID(), player.getGameProfile().name(), questId);
+		if (result.outcome() == RerollOutcome.REROLLED) {
+			refreshStatBaselinesAfterReroll(player);
+		}
+		return result;
+	}
+
+	/** Testable daily quest reroll using write-ahead durable persistence. */
+	public RerollResult reroll(UUID playerId, String playerName, String questId) {
+		if (!isEnabled()) {
+			return new RerollResult(RerollOutcome.DISABLED, null, null, 0, maxRerolls(playerId));
+		}
+		String dailyPeriod = currentDailyPeriod();
+		List<QuestDefinition> currentDaily = activeDailyFor(playerId);
+		int max = maxRerolls(playerId);
+		PlayerQuestData data = playerData(playerId, playerName);
+		int used = dailyPeriod.equals(data.rerollDay()) ? data.rerollsUsed() : 0;
+		int remaining = Math.max(0, max - used);
+
+		int slotIdx = -1;
+		QuestDefinition target = null;
+		for (int i = 0; i < currentDaily.size(); i++) {
+			if (currentDaily.get(i).id().equals(questId)) {
+				slotIdx = i;
+				target = currentDaily.get(i);
+				break;
+			}
+		}
+		if (target == null) {
+			boolean isWeekly = activeWeeklyFor(playerId).stream().anyMatch(q -> q.id().equals(questId));
+			return new RerollResult(isWeekly ? RerollOutcome.NOT_DAILY : RerollOutcome.NOT_ACTIVE,
+					null, null, remaining, max);
+		}
+		PlayerQuestData.QuestEntry entry = data.entry(target);
+		if (entry.claimed() || entry.isCompleted(target.required())) {
+			return new RerollResult(RerollOutcome.ALREADY_COMPLETED, target, null, remaining, max);
+		}
+		if (used >= max) {
+			return new RerollResult(RerollOutcome.NO_REROLLS_LEFT, target, null, 0, max);
+		}
+
+		// Ensure at least one unused daily quest exists in the pool for today.
+		List<QuestDefinition> ordered = QuestSelector.select(pool, QuestCycle.DAILY, dailyPeriod, pool.size());
+		Set<String> activeIds = currentDaily.stream().map(QuestDefinition::id).collect(Collectors.toSet());
+		Set<String> excluded = new HashSet<>(data.rerolledIds());
+		boolean hasAlternative = false;
+		for (QuestDefinition candidate : ordered) {
+			if (!activeIds.contains(candidate.id()) && !excluded.contains(candidate.id())) {
+				hasAlternative = true;
+				break;
+			}
+		}
+		if (!hasAlternative) {
+			return new RerollResult(RerollOutcome.NO_ALTERNATIVES, target, null, remaining, max);
+		}
+
+		PlayerQuestData updated = data.withReroll(dailyPeriod, target.id(), 1);
+		try {
+			store.saveNow(playerId, updated);
+		} catch (IOException e) {
+			log.error("Failed to durably save reroll '{}' for {}", questId, playerName, e);
+			return new RerollResult(RerollOutcome.SAVE_FAILED, target, null, remaining, max);
+		}
+
+		List<QuestDefinition> nextDaily = activeDailyFor(playerId);
+		QuestDefinition replacement = slotIdx < nextDaily.size() ? nextDaily.get(slotIdx) : null;
+		return new RerollResult(RerollOutcome.REROLLED, target, replacement, Math.max(0, max - (used + 1)), max);
+	}
+
 	// ---------------------------------------------------------------- claiming rewards
 
 	public long countClaimable(ServerPlayer player) {
@@ -548,16 +937,30 @@ public final class QuestService {
 	}
 
 	/**
-	 * Claims the reward for {@code questId} for a live player. Persists the claimed flag synchronously via
-	 * {@link QuestStore#saveNow} BEFORE executing any reward command or handing out fallback items.
+	 * Claims the reward for {@code questId} for a live player. Persists the claimed flag (and daily streak
+	 * update when applicable) synchronously via {@link QuestStore#saveNow} BEFORE delivering any reward.
 	 */
 	public ClaimOutcome claim(ServerPlayer player, String questId) {
-		return claim(player.getUUID(), player.getGameProfile().name(), questId, (quest, uuid, name, cratesActive) ->
-				deliverReward(player, quest, cratesActive));
+		return claim(
+				player.getUUID(),
+				player.getGameProfile().name(),
+				questId,
+				(quest, uuid, name, cratesActive) -> deliverReward(player, quest, cratesActive),
+				(newStreak, bonusCrate, uuid, name, cratesActive) -> deliverStreakReward(player, newStreak, bonusCrate, cratesActive));
 	}
 
 	/** Testable claim implementation using a write-ahead durable save before invoking {@code executor}. */
 	public ClaimOutcome claim(UUID playerId, String playerName, String questId, RewardExecutor executor) {
+		return claim(playerId, playerName, questId, executor, NO_OP_STREAK);
+	}
+
+	/** Testable claim implementation that also reports daily streak milestone triggers. */
+	public ClaimOutcome claim(
+			UUID playerId,
+			String playerName,
+			String questId,
+			RewardExecutor executor,
+			StreakExecutor streakExecutor) {
 		if (!isEnabled()) {
 			return ClaimOutcome.DISABLED;
 		}
@@ -574,17 +977,40 @@ public final class QuestService {
 		if (!entry.isCompleted(quest.required())) {
 			return ClaimOutcome.NOT_COMPLETED;
 		}
-		Optional<PlayerQuestData> updated = current.markClaimed(quest);
-		if (updated.isEmpty()) {
+		Optional<PlayerQuestData> claimedOpt = current.markClaimed(quest);
+		if (claimedOpt.isEmpty()) {
 			return ClaimOutcome.ALREADY_CLAIMED;
 		}
+		PlayerQuestData claimedData = claimedOpt.get();
+		PlayerQuestData updated = claimedData;
+
+		int streakAdvancedTo = 0;
+		if (quest.cycle() == QuestCycle.DAILY) {
+			List<QuestDefinition> dailyQuests = activeDailyFor(playerId);
+			boolean allDailyClaimed = !dailyQuests.isEmpty()
+					&& dailyQuests.stream().allMatch(q -> claimedData.entry(q).claimed());
+			if (allDailyClaimed) {
+				Optional<PlayerQuestData> withStreak = claimedData.advanceDailyStreak(currentDailyPeriod());
+				if (withStreak.isPresent()) {
+					updated = withStreak.get();
+					streakAdvancedTo = updated.dailyStreak();
+				}
+			}
+		}
+
 		try {
-			store.saveNow(playerId, updated.get());
+			store.saveNow(playerId, updated);
 		} catch (IOException e) {
 			log.error("Failed to durably save quest claim '{}' for {}; reward withheld to prevent duplication", questId, playerName, e);
 			return ClaimOutcome.SAVE_FAILED;
 		}
-		executor.deliver(quest, playerId, playerName, isCratesActive());
+
+		boolean cratesActive = isCratesActive();
+		executor.deliver(quest, playerId, playerName, cratesActive);
+		if (streakAdvancedTo > 0) {
+			Optional<String> bonusCrate = streakRewardCrate(streakAdvancedTo);
+			streakExecutor.onStreakMilestone(streakAdvancedTo, bonusCrate, playerId, playerName, cratesActive);
+		}
 		return ClaimOutcome.CLAIMED;
 	}
 
@@ -606,16 +1032,21 @@ public final class QuestService {
 		String deliveredDetail;
 		boolean ok = true;
 
+		boolean coinsPaid = depositCoinBonus(quest, player.getUUID());
+		int coinBonus = coinsPaid ? coinBonusForDifficulty(quest.difficulty()) : 0;
+		String coinSuffix = coinBonus > 0 ? " + " + coinBonus + " Coins" : "";
+
 		if (quest.targetsMejtaCrates() && !cratesActive && quest.hasFallbackItem()) {
 			Optional<ItemStack> fallback = resolveFallbackStack(quest);
 			if (fallback.isPresent()) {
 				handOut(player, fallback.get());
-				deliveredDetail = "fallback item " + quest.fallbackItem() + " x" + quest.fallbackCount();
+				deliveredDetail = "fallback item " + quest.fallbackItem() + " x" + quest.fallbackCount()
+						+ (coinBonus > 0 ? " + " + coinBonus + " coins" : "");
 				player.sendSystemMessage(Component.literal("[Quests] ").withStyle(ChatFormatting.GOLD)
 						.append(Component.literal("Claimed ").withStyle(ChatFormatting.GREEN))
 						.append(Component.literal(quest.title()).withStyle(ChatFormatting.AQUA))
 						.append(Component.literal(" -> " + quest.fallbackCount() + "x " + fallback.get().getHoverName().getString()
-								+ " (MejtaCrates fallback).").withStyle(ChatFormatting.GREEN)));
+								+ coinSuffix + " (MejtaCrates fallback).").withStyle(ChatFormatting.GREEN)));
 			} else {
 				ok = false;
 				deliveredDetail = "invalid fallback item " + quest.fallbackItem();
@@ -624,8 +1055,8 @@ public final class QuestService {
 						.withStyle(ChatFormatting.RED));
 			}
 		} else {
-			String command = quest.formatRewardCommand(playerName, uuid);
-			deliveredDetail = "command /" + command;
+			String command = resolveRewardCommand(quest, playerName, uuid);
+			deliveredDetail = "command /" + command + (coinBonus > 0 ? " + " + coinBonus + " coins" : "");
 			if (!command.isEmpty()) {
 				try {
 					server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
@@ -635,10 +1066,11 @@ public final class QuestService {
 					log.error("Quest '{}' reward command failed for {}: /{}", quest.id(), playerName, command, e);
 				}
 			}
+			String rewardText = formatRewardDisplay(quest);
 			player.sendSystemMessage(Component.literal("[Quests] ").withStyle(ChatFormatting.GOLD)
 					.append(Component.literal("Claimed ").withStyle(ChatFormatting.GREEN))
 					.append(Component.literal(quest.title()).withStyle(ChatFormatting.AQUA))
-					.append(Component.literal(" -> " + quest.rewardLabel() + "!").withStyle(ChatFormatting.GREEN)));
+					.append(Component.literal(" -> " + rewardText + "!").withStyle(ChatFormatting.GREEN)));
 		}
 
 		if (config.get(QuestSettings.AUDIT_CLAIMS)) {
@@ -648,9 +1080,41 @@ public final class QuestService {
 					.outcome(ok ? AuditOutcome.SUCCESS : AuditOutcome.FAILED)
 					.detail("quest", quest.id())
 					.detail("cycle", quest.cycle().name())
-					.detail("reward", quest.rewardLabel())
+					.detail("difficulty", quest.difficulty().name())
+					.detail("reward", formatRewardDisplay(quest))
 					.detail("delivery", deliveredDetail)
 					.build());
+		}
+	}
+
+	private void deliverStreakReward(ServerPlayer player, int newStreak, Optional<String> bonusCrate, boolean cratesActive) {
+		MinecraftServer server = player.level().getServer();
+		String playerName = player.getGameProfile().name();
+		if (bonusCrate.isPresent()) {
+			String crateId = bonusCrate.get();
+			String bonusLabel;
+			if (cratesActive) {
+				String cmd = "crates give " + playerName + " " + crateId + " 1";
+				try {
+					server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), cmd);
+				} catch (RuntimeException e) {
+					log.error("Daily streak bonus command failed for {}: /{}", playerName, cmd, e);
+				}
+				bonusLabel = "1x " + prettyName(crateId) + " Key";
+			} else {
+				int diamonds = newStreak >= 7 ? 3 : 1;
+				handOut(player, new ItemStack(Items.DIAMOND, diamonds));
+				bonusLabel = diamonds + "x Diamond";
+			}
+			player.sendSystemMessage(Component.literal("[Quests] ").withStyle(ChatFormatting.GOLD)
+					.append(Component.literal("Daily Streak Milestone: ").withStyle(ChatFormatting.YELLOW))
+					.append(Component.literal(newStreak + " days! ").withStyle(ChatFormatting.AQUA))
+					.append(Component.literal("Bonus reward: " + bonusLabel + "!").withStyle(ChatFormatting.GREEN)));
+		} else {
+			player.sendSystemMessage(Component.literal("[Quests] ").withStyle(ChatFormatting.GOLD)
+					.append(Component.literal("All daily quests completed! Current streak: ").withStyle(ChatFormatting.GREEN))
+					.append(Component.literal(newStreak + " day" + (newStreak == 1 ? "" : "s")).withStyle(ChatFormatting.AQUA))
+					.append(Component.literal(".").withStyle(ChatFormatting.GREEN)));
 		}
 	}
 
@@ -671,6 +1135,27 @@ public final class QuestService {
 		if (!copy.isEmpty()) {
 			player.drop(copy, false);
 		}
+	}
+
+	/** Formats a registry or crate ID like {@code "heroic"} or {@code "minecraft:cooked_salmon"} into Title Case. */
+	public static String prettyName(String id) {
+		if (id == null || id.isBlank()) {
+			return "";
+		}
+		int colon = id.indexOf(':');
+		String path = colon >= 0 ? id.substring(colon + 1) : id;
+		String[] parts = path.split("[_-]");
+		StringBuilder sb = new StringBuilder();
+		for (String part : parts) {
+			if (part.isEmpty()) {
+				continue;
+			}
+			if (!sb.isEmpty()) {
+				sb.append(' ');
+			}
+			sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+		}
+		return sb.toString();
 	}
 
 	/** Resets a player's quest progress durably. */

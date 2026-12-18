@@ -1,6 +1,7 @@
 package com.mejta.mejtamarket.bot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.random.RandomGenerator;
@@ -17,6 +18,49 @@ class BotPolicyTest {
 				}
 			}
 		}
+	}
+
+	@Test
+	void fairListingPriceEnforcesMarkpriceRange() {
+		long ref = 10_000; // 100.00
+		double buyFactor = 0.75;
+		assertEquals(5_000, BotPolicy.minFairBuyPrice(ref));
+		assertEquals(7_500, BotPolicy.buyPrice(ref, buyFactor));
+
+		// Below floor(ref * 0.5) is rejected
+		assertFalse(BotPolicy.isFairListingPrice(4_999, 1, ref, buyFactor));
+		assertFalse(BotPolicy.isFairListingPrice(1_000, 1, ref, buyFactor));
+		// Above buyPrice is rejected
+		assertFalse(BotPolicy.isFairListingPrice(7_501, 1, ref, buyFactor));
+		// Bounds inclusive are accepted
+		assertTrue(BotPolicy.isFairListingPrice(5_000, 1, ref, buyFactor));
+		assertTrue(BotPolicy.isFairListingPrice(6_000, 1, ref, buyFactor));
+		assertTrue(BotPolicy.isFairListingPrice(7_500, 1, ref, buyFactor));
+		// Multi-item lot checks total against [min * count, max * count]
+		assertFalse(BotPolicy.isFairListingPrice(14_999, 3, ref, buyFactor));
+		assertTrue(BotPolicy.isFairListingPrice(15_000, 3, ref, buyFactor));
+		assertTrue(BotPolicy.isFairListingPrice(22_500, 3, ref, buyFactor));
+		assertFalse(BotPolicy.isFairListingPrice(22_501, 3, ref, buyFactor));
+	}
+
+	@Test
+	void fairOrderPriceEnforcesMarkpriceRangeAndNoArbitrage() {
+		long ref = 10_000; // 100.00
+		double buyFactor = 0.75;
+		double sellFactor = 1.15;
+		double band = 2.0;
+		assertEquals(11_500, BotPolicy.sellPrice(ref, buyFactor, sellFactor));
+		assertEquals(20_000, BotPolicy.maxFairOrderPrice(ref, band));
+
+		// Below sellPrice is rejected (prevents buy-low-from-bot arbitrage)
+		assertFalse(BotPolicy.isFairOrderPrice(7_500, ref, buyFactor, sellFactor, band));
+		assertFalse(BotPolicy.isFairOrderPrice(11_499, ref, buyFactor, sellFactor, band));
+		// Above ceil(ref * band) is rejected
+		assertFalse(BotPolicy.isFairOrderPrice(20_001, ref, buyFactor, sellFactor, band));
+		// Bounds inclusive are accepted
+		assertTrue(BotPolicy.isFairOrderPrice(11_500, ref, buyFactor, sellFactor, band));
+		assertTrue(BotPolicy.isFairOrderPrice(15_000, ref, buyFactor, sellFactor, band));
+		assertTrue(BotPolicy.isFairOrderPrice(20_000, ref, buyFactor, sellFactor, band));
 	}
 
 	@Test

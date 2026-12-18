@@ -20,6 +20,7 @@ import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtaperf.metrics.MetricRates;
+import com.mejta.mejtaperf.tick.ChunkInspector;
 import com.mejta.mejtaperf.tick.TickStats;
 
 /**
@@ -27,6 +28,7 @@ import com.mejta.mejtaperf.tick.TickStats;
  * <ul>
  * <li>{@code /mperf} or {@code /mperf status}: TPS, MSPT, world, memory, CPU</li>
  * <li>{@code /mperf entities}: entity types and crowded chunks</li>
+ * <li>{@code /mperf chunks [limit]}: top entity-heavy chunks with {@code /tp} coordinates</li>
  * <li>{@code /mperf metrics [addon]}: Mejta metrics</li>
  * <li>{@code /mperf profiler start [seconds] | slow <ms> [seconds] | stop | status}</li>
  * <li>{@code /mperf report}: saves a full report</li>
@@ -38,11 +40,23 @@ final class PerfCommands {
 
 	static void register() {
 		MejtaCoreAPI.registerRootCommand(MejtaPerf.ID, "mperf", (root, buildContext) -> root
-				.requires(MejtaCoreAPI.requires(PerfPermissions.VIEW))
-				.executes(PerfCommands::status)
-				.then(Commands.literal("status").executes(PerfCommands::status))
-				.then(Commands.literal("entities").executes(PerfCommands::entities))
+				.requires(source -> MejtaCoreAPI.hasPermission(source, PerfPermissions.VIEW)
+						|| MejtaCoreAPI.hasPermission(source, PerfPermissions.ALERTS))
+				.executes(ctx -> MejtaCoreAPI.hasPermission(ctx.getSource(), PerfPermissions.VIEW) ? status(ctx) : chunks(ctx, -1))
+				.then(Commands.literal("status")
+						.requires(MejtaCoreAPI.requires(PerfPermissions.VIEW))
+						.executes(PerfCommands::status))
+				.then(Commands.literal("entities")
+						.requires(MejtaCoreAPI.requires(PerfPermissions.VIEW))
+						.executes(PerfCommands::entities))
+				.then(Commands.literal("chunks")
+						.requires(source -> MejtaCoreAPI.hasPermission(source, PerfPermissions.VIEW)
+								|| MejtaCoreAPI.hasPermission(source, PerfPermissions.ALERTS))
+						.executes(ctx -> chunks(ctx, -1))
+						.then(Commands.argument("limit", IntegerArgumentType.integer(1, 15))
+								.executes(ctx -> chunks(ctx, IntegerArgumentType.getInteger(ctx, "limit")))))
 				.then(Commands.literal("metrics")
+						.requires(MejtaCoreAPI.requires(PerfPermissions.VIEW))
 						.executes(ctx -> metrics(ctx, ""))
 						.then(Commands.argument("addon", StringArgumentType.word())
 								.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -128,6 +142,21 @@ final class PerfCommands {
 		}
 		line(source, " Possible contributors, not a diagnosis: the profiler shows where time goes.");
 		return stats.entities();
+	}
+
+	private static int chunks(CommandContext<CommandSourceStack> ctx, int requestedLimit) {
+		CommandSourceStack source = ctx.getSource();
+		int limit = requestedLimit > 0 ? requestedLimit : MejtaPerf.snapshot().chunkTopLimit();
+		List<String> top = ChunkInspector.topChunks(ChunkInspector.scan(source.getServer()), limit);
+		header(source, Fmt.f("Top %d entity chunks", limit));
+		if (top.isEmpty()) {
+			line(source, " No loaded entities.");
+			return 0;
+		}
+		for (String entry : top) {
+			line(source, " " + entry);
+		}
+		return top.size();
 	}
 
 	private static int metrics(CommandContext<CommandSourceStack> ctx, String addon) {

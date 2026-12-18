@@ -22,6 +22,9 @@ public final class CrateEditor {
 	/** Saves {@code changed} in place of its crate and records {@code what}. */
 	public static void save(AuditActor actor, Consumer<Component> reply, Crate changed, String what) {
 		MejtaCrates.service().store().save(changed);
+		if (MejtaCrates.holograms() != null) {
+			MejtaCrates.holograms().refreshCrate(changed.id());
+		}
 		MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCrates.ID, "crate.edit").actor(actor).target("crate " + changed.id())
 				.outcome(AuditOutcome.SUCCESS).detail("change", what).build());
 		reply.accept(Component.literal(changed.name() + ": " + what + ".").withStyle(ChatFormatting.GREEN));
@@ -42,6 +45,9 @@ public final class CrateEditor {
 
 	public static void delete(AuditActor actor, Consumer<Component> reply, Crate crate) {
 		MejtaCrates.service().store().delete(crate.id());
+		if (MejtaCrates.holograms() != null) {
+			MejtaCrates.holograms().refreshCrate(crate.id());
+		}
 		MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCrates.ID, "crate.delete").actor(actor).target("crate " + crate.id())
 				.outcome(AuditOutcome.SUCCESS).detail("rewards", crate.rewards().size()).build(), CratePermissions.ALERTS);
 		reply.accept(Component.literal("Deleted " + crate.name() + ". Players' keys of it stay, and work again if you create a crate with the same ID.")

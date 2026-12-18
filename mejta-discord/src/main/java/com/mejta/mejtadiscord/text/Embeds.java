@@ -32,6 +32,11 @@ public final class Embeds {
 	public static final int COLOR_WARNING = 0xE67E22;
 	public static final int COLOR_CRITICAL = 0xE74C3C;
 	public static final int COLOR_NEUTRAL = 0x95A5A6;
+	public static final int COLOR_ONLINE = 0x57F287;
+	public static final int COLOR_OFFLINE = 0xFEE75C;
+	public static final int COLOR_CRASH = 0xED4245;
+	public static final int COLOR_CRATE_WIN = 0xF1C40F;
+	public static final int COLOR_COMMUNITY_QUEST = 0x2ECC71;
 
 	/** Colours by severity name: INFO blue, WARNING orange, CRITICAL red. */
 	public static int color(String severity) {
@@ -45,6 +50,17 @@ public final class Embeds {
 	/** Player avatar URL on mc-heads.net. */
 	public static String playerHeadUrl(UUID uuid, int size) {
 		return uuid == null ? "" : "https://mc-heads.net/avatar/" + uuid + "/" + size;
+	}
+
+	/** Player avatar URL on mc-heads.net using UUID when available, or safe Minecraft username fallback. */
+	public static String playerHeadUrl(UUID uuid, String playerName, int size) {
+		if (uuid != null) {
+			return playerHeadUrl(uuid, size);
+		}
+		if (playerName != null && playerName.matches("[A-Za-z0-9_]{1,16}")) {
+			return "https://mc-heads.net/avatar/" + playerName + "/" + size;
+		}
+		return "";
 	}
 
 	private Embeds() {
@@ -82,6 +98,127 @@ public final class Embeds {
 		String title = "GrimAC: " + (playerName == null ? "Unknown" : playerName) + " flagged " + (checkName == null ? "Check" : checkName);
 		JsonObject embed = buildEmbed(title, "", color, fields, playerHeadUrl(playerUuid, 64), "GrimAC", timestamp);
 		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Green embed sent when the server finishes starting up. */
+	public static JsonObject serverOnline(String username, String avatarUrl, String mcVersion, Instant timestamp) {
+		String version = mcVersion == null || mcVersion.isBlank() ? "Unknown" : mcVersion;
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("Minecraft", version);
+		fields.put("Status", "Ready");
+		JsonObject embed = buildEmbed("Server Online", "The server is online and ready for players.",
+				COLOR_ONLINE, fields, "", "Server Lifecycle", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Orange/yellow embed sent during graceful shutdown / restart with formatted uptime and player count. */
+	public static JsonObject serverOffline(String username, String avatarUrl, String uptime, int onlinePlayers, Instant timestamp) {
+		String safeUptime = uptime == null || uptime.isBlank() ? "0s" : uptime;
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("Uptime", safeUptime);
+		fields.put("Online Players", Integer.toString(Math.max(0, onlinePlayers)));
+		JsonObject embed = buildEmbed("Server Offline / Restarting", "The server is shutting down or restarting.",
+				COLOR_OFFLINE, fields, "", "Server Lifecycle", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Red embed sent on startup when the previous session left {@code running=true} (unclean shutdown / crash). */
+	public static JsonObject crashRecovery(String username, String avatarUrl, int lastPlayerCount, String lastRunUptime,
+			Instant timestamp) {
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("Last Players", Integer.toString(Math.max(0, lastPlayerCount)));
+		if (lastRunUptime != null && !lastRunUptime.isBlank()) {
+			fields.put("Last Run Uptime", lastRunUptime);
+		}
+		JsonObject embed = buildEmbed("Crash Recovery Detected",
+				"The previous server session did not shut down cleanly and has recovered.",
+				COLOR_CRASH, fields, "", "Server Lifecycle", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Rich embed for {@code mejtacrates.win} with player head thumbnail, crate name, reward item, and chance. */
+	public static JsonObject crateWin(String username, String avatarUrl, String title, String description, UUID playerUuid,
+			String playerName, String crateName, String rewardItem, String chance, Instant timestamp) {
+		String cleanPlayer = playerName == null ? "" : playerName.strip();
+		String cleanCrate = crateName == null ? "" : crateName.strip();
+		String cleanReward = rewardItem == null ? "" : rewardItem.strip();
+		String cleanChance = formatChance(chance);
+
+		String resolvedTitle = title != null && !title.isBlank() ? title
+				: (!cleanPlayer.isEmpty() ? cleanPlayer + " won a Crate Reward!" : "Crate Reward Won!");
+		String resolvedDesc = description != null && !description.isBlank() ? description
+				: buildCrateWinDescription(cleanPlayer, cleanCrate, cleanReward);
+
+		Map<String, String> fields = new LinkedHashMap<>();
+		if (!cleanPlayer.isEmpty()) {
+			fields.put("Player", cleanPlayer);
+		}
+		if (!cleanCrate.isEmpty()) {
+			fields.put("Crate", cleanCrate);
+		}
+		if (!cleanReward.isEmpty()) {
+			fields.put("Reward", cleanReward);
+		}
+		if (!cleanChance.isEmpty()) {
+			fields.put("Chance", cleanChance);
+		}
+		JsonObject embed = buildEmbed(resolvedTitle, resolvedDesc, COLOR_CRATE_WIN, fields,
+				playerHeadUrl(playerUuid, cleanPlayer, 64), "mejtacrates.win", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Rich embed for {@code mejtaquests.community} showing the completed community goal title and key-all reward. */
+	public static JsonObject communityQuest(String username, String avatarUrl, String title, String description,
+			String goalTitle, String keyAllReward, Map<String, String> extraFields, Instant timestamp) {
+		String cleanGoal = goalTitle == null ? "" : goalTitle.strip();
+		String cleanReward = keyAllReward == null ? "" : keyAllReward.strip();
+		String resolvedTitle = title != null && !title.isBlank() ? title : "Community Quest Completed!";
+		String resolvedDesc = description != null && !description.isBlank() ? description
+				: "The community has completed a shared quest!";
+
+		Map<String, String> fields = new LinkedHashMap<>();
+		if (!cleanGoal.isEmpty()) {
+			fields.put("Goal", cleanGoal);
+		}
+		if (!cleanReward.isEmpty()) {
+			fields.put("Key-All Reward", cleanReward);
+		}
+		if (extraFields != null) {
+			extraFields.forEach((k, v) -> {
+				if (k != null && !k.isBlank() && v != null && !v.isBlank() && !fields.containsKey(k)) {
+					fields.put(k, v);
+				}
+			});
+		}
+		JsonObject embed = buildEmbed(resolvedTitle, resolvedDesc, COLOR_COMMUNITY_QUEST, fields,
+				"", "mejtaquests.community", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	private static String buildCrateWinDescription(String player, String crate, String reward) {
+		if (!player.isEmpty() && !crate.isEmpty() && !reward.isEmpty()) {
+			return player + " opened " + crate + " and won " + reward + "!";
+		}
+		if (!player.isEmpty() && !crate.isEmpty()) {
+			return player + " opened " + crate + "!";
+		}
+		return "";
+	}
+
+	private static String formatChance(String chance) {
+		if (chance == null || chance.isBlank()) {
+			return "";
+		}
+		String trimmed = chance.strip();
+		if (trimmed.endsWith("%")) {
+			return trimmed;
+		}
+		try {
+			Double.parseDouble(trimmed);
+			return trimmed + "%";
+		} catch (NumberFormatException ignored) {
+			return trimmed;
+		}
 	}
 
 	/** Builds a single Discord embed object respecting all Discord length limits. */

@@ -22,6 +22,6 @@
 		"minecraft": "~26.1.2",
 		"java": ">=25",
 		"fabric-api": "*",
-		"mejtacore": ">=2.1.0 <3.0.0"
+		"mejtacore": ">=2.2.0 <3.0.0"
 	}
 }

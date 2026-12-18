@@ -6,6 +6,7 @@ import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.config.ConfigSpec;
 import com.mejta.mejtacore.api.config.Setting;
+import com.mejta.mejtaqol.cosmetic.PlaytimeMilestones;
 import com.mejta.mejtaqol.rtp.RtpMath;
 import com.mejta.mejtaqol.util.Names;
 import com.mejta.mejtaqol.util.Templates;
@@ -133,6 +134,23 @@ public final class QolSettings {
 	/** @since 2.0.0 */
 	public static final Setting<Boolean> SIT_ENABLED = Setting.bool("sit.enabled", true)
 			.describedAs("/sit: sit down where you are standing");
+	/** @since 2.2.0 */
+	public static final Setting<Boolean> SIT_STAIRS_ENABLED = Setting.bool("sit.stairs_enabled", true)
+			.describedAs("Right-click stairs or bottom slabs with an empty main hand to sit on them (requires mejtaqol.sit)");
+	/** @since 2.2.0 */
+	public static final Setting<Boolean> PLAYTIME_ENABLED = Setting.bool("playtime.enabled", true)
+			.describedAs("/playtime: view playtime, rank and cosmetic milestones");
+	/** @since 2.2.0 */
+	public static final Setting<Boolean> PLAYTIME_MILESTONES_ENABLED = Setting.bool("playtime.milestones_enabled", true)
+			.describedAs("Allow claiming cosmetic chat-tag and reward milestones in /playtime");
+	/** @since 2.2.0 */
+	public static final String PLAYTIME_MILESTONES_SECTION = "playtime.milestones";
+	/** @since 2.2.0 */
+	public static final Setting<Boolean> LIGHT_ENABLED = Setting.bool("light.enabled", true)
+			.describedAs("/light: toggle infinite hidden-particle night vision for builders");
+	/** @since 2.2.0 */
+	public static final Setting<Boolean> CAMPFIRE_REST_ENABLED = Setting.bool("campfire_rest.enabled", true)
+			.describedAs("Sitting or standing near a lit campfire gives cozy particles and gentle non-combat comfort");
 	/** @since 2.0.0 */
 	public static final Setting<Boolean> NICK_ENABLED = Setting.bool("nick.enabled", true)
 			.describedAs("/nick: set or clear your custom display nickname");
@@ -220,10 +238,13 @@ public final class QolSettings {
 					RTP_ENABLED, RTP_MIN_RADIUS, RTP_MAX_RADIUS, RTP_CENTER, RTP_DIMENSIONS, RTP_ATTEMPTS, RTP_COOLDOWN,
 					ENDERCHEST_ENABLED, SHULKER_HAND_ENABLED, WORKBENCH_ENABLED, ANVIL_ENABLED, STONECUTTER_ENABLED, GRINDSTONE_ENABLED,
 					SMITHING_ENABLED, LOOM_ENABLED, CARTOGRAPHY_ENABLED, TRASH_ENABLED,
-					HAT_ENABLED, SIT_ENABLED, NICK_ENABLED, NICK_MAX_LENGTH, CONDENSE_ENABLED,
+					HAT_ENABLED, SIT_ENABLED, SIT_STAIRS_ENABLED, PLAYTIME_ENABLED, PLAYTIME_MILESTONES_ENABLED,
+					LIGHT_ENABLED, CAMPFIRE_REST_ENABLED,
+					NICK_ENABLED, NICK_MAX_LENGTH, CONDENSE_ENABLED,
 					CRAWL_ENABLED, GLOW_ENABLED, RENAME_ENABLED, SIGN_COLOR_ENABLED, ANVIL_COLOR_ENABLED, DEATHMSG_ENABLED, TRAIL_ENABLED,
 					AFK_ENABLED, AFK_BROADCAST, AFK_TAB_LIST, AFK_KICK_MINUTES, AFK_KICK_MESSAGE,
 					REPLY_ENABLED, MOTD_ENABLED, MOTD_TEXT, FIRST_JOIN_TEXT, DEATH_COORDINATES)
+			.rawSection(PLAYTIME_MILESTONES_SECTION, PlaytimeMilestones::defaultMilestonesJson)
 			.build();
 
 	/**

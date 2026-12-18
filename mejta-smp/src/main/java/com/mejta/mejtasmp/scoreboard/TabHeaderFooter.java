@@ -1,5 +1,7 @@
 package com.mejta.mejtasmp.scoreboard;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.network.chat.Component;
@@ -16,10 +18,11 @@ import com.mejta.mejtasmp.SmpSettings;
 /**
  * Optional player list (Tab) header and footer rendered with MejtaCore's {@link TextFormatter}
  * and per-player placeholders ({@code {online}}, {@code {max}}, {@code {tps}}, {@code {ping}},
- * {@code {rank}}, {@code {player}}).
+ * {@code {rank}}, {@code {player}}, {@code {tip}}).
  */
 public final class TabHeaderFooter {
 	private static volatile boolean lastEnabled = false;
+	private static volatile int lastTipIndex = -1;
 
 	private TabHeaderFooter() {
 	}
@@ -27,6 +30,21 @@ public final class TabHeaderFooter {
 	/** Records the initial {@code scoreboard.tab_header_footer.enabled} state at startup. */
 	public static void init(ConfigHandle config) {
 		lastEnabled = config != null && config.get(SmpSettings.TAB_HEADER_FOOTER_ENABLED);
+		lastTipIndex = -1;
+	}
+
+	/** Advances rotating {@code {tip}} entries when {@code scoreboard.tab_tip_interval_seconds} elapses. */
+	public static void tick(MinecraftServer server, ConfigHandle config) {
+		if (server == null || config == null || !config.get(SmpSettings.TAB_HEADER_FOOTER_ENABLED)) {
+			return;
+		}
+		if (server.getTickCount() % 20 != 0) {
+			return;
+		}
+		int tipIndex = tipIndexForTick(server.getTickCount(), config.get(SmpSettings.TAB_TIP_INTERVAL_SECONDS));
+		if (tipIndex != lastTipIndex) {
+			updateAll(server, config);
+		}
 	}
 
 	/**
@@ -46,10 +64,14 @@ public final class TabHeaderFooter {
 			String tps = formatTps(server.getAverageTickTimeNanos());
 			String headerTemplate = config.get(SmpSettings.TAB_HEADER);
 			String footerTemplate = config.get(SmpSettings.TAB_FOOTER);
+			int tipIndex = tipIndexForTick(server.getTickCount(), config.get(SmpSettings.TAB_TIP_INTERVAL_SECONDS));
+			lastTipIndex = tipIndex;
+			String tip = selectTip(config.get(SmpSettings.TAB_FOOTER_TIPS), tipIndex);
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-				sendToPlayer(player, headerTemplate, footerTemplate, online, max, tps);
+				sendToPlayer(player, headerTemplate, footerTemplate, online, max, tps, tip);
 			}
 		} else if (wasEnabled) {
+			lastTipIndex = -1;
 			ClientboundTabListPacket clear = new ClientboundTabListPacket(Component.empty(), Component.empty());
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 				if (player.connection != null && !player.hasDisconnected()) {
@@ -68,19 +90,20 @@ public final class TabHeaderFooter {
 		int online = countVisibleOnline(server);
 		int max = server.getMaxPlayers();
 		String tps = formatTps(server.getAverageTickTimeNanos());
-		sendToPlayer(player, config.get(SmpSettings.TAB_HEADER), config.get(SmpSettings.TAB_FOOTER), online, max, tps);
+		String tip = currentTip(server, config);
+		sendToPlayer(player, config.get(SmpSettings.TAB_HEADER), config.get(SmpSettings.TAB_FOOTER), online, max, tps, tip);
 	}
 
 	private static void sendToPlayer(ServerPlayer player, String headerTemplate, String footerTemplate,
-			int online, int max, String tps) {
+			int online, int max, String tps, String tip) {
 		if (player == null || player.hasDisconnected() || player.connection == null) {
 			return;
 		}
 		int ping = Math.max(0, player.connection.latency());
 		String rank = rankText(MejtaCoreAPI.ranks().rank(player.getUUID()));
 		String name = player.getGameProfile().name();
-		Component header = render(headerTemplate, online, max, tps, ping, rank, name);
-		Component footer = render(footerTemplate, online, max, tps, ping, rank, name);
+		Component header = render(headerTemplate, online, max, tps, ping, rank, name, tip);
+		Component footer = render(footerTemplate, online, max, tps, ping, rank, name, tip);
 		player.connection.send(new ClientboundTabListPacket(header, footer));
 	}
 
@@ -120,12 +143,60 @@ public final class TabHeaderFooter {
 		return String.format(Locale.ROOT, "%.1f", tps);
 	}
 
+	/** Splits pipe-separated tips, trimming whitespace and dropping blank entries. */
+	public static List<String> parseTips(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return List.of();
+		}
+		List<String> tips = new ArrayList<>();
+		for (String part : raw.split("\\|", -1)) {
+			String trimmed = part.trim();
+			if (!trimmed.isEmpty()) {
+				tips.add(trimmed);
+			}
+		}
+		return List.copyOf(tips);
+	}
+
+	/** Computes the tip index for a given server tick and interval in seconds. */
+	public static int tipIndexForTick(long tickCount, int intervalSeconds) {
+		long intervalTicks = Math.max(1L, intervalSeconds) * 20L;
+		return (int) (Math.max(0L, tickCount) / intervalTicks);
+	}
+
+	/** Selects the tip at {@code index} (wrapping around), or {@code ""} if none are configured. */
+	public static String selectTip(String tipsRaw, int index) {
+		List<String> tips = parseTips(tipsRaw);
+		if (tips.isEmpty()) {
+			return "";
+		}
+		return tips.get(Math.floorMod(index, tips.size()));
+	}
+
+	/** Returns the currently active tip for {@code server}. */
+	public static String currentTip(MinecraftServer server, ConfigHandle config) {
+		if (server == null || config == null) {
+			return "";
+		}
+		int index = tipIndexForTick(server.getTickCount(), config.get(SmpSettings.TAB_TIP_INTERVAL_SECONDS));
+		return selectTip(config.get(SmpSettings.TAB_FOOTER_TIPS), index);
+	}
+
 	/**
 	 * Expands literal {@code \n} line breaks and placeholders, then formats with
 	 * {@link TextFormatter#format(String)}.
 	 */
 	public static Component render(String template, int online, int max, String tps, int ping,
 			String rank, String playerName) {
+		return render(template, online, max, tps, ping, rank, playerName, "");
+	}
+
+	/**
+	 * Expands literal {@code \n} line breaks and placeholders including {@code {tip}}, then formats with
+	 * {@link TextFormatter#format(String)}.
+	 */
+	public static Component render(String template, int online, int max, String tps, int ping,
+			String rank, String playerName, String tip) {
 		if (template == null || template.isEmpty()) {
 			return Component.empty();
 		}
@@ -136,7 +207,8 @@ public final class TabHeaderFooter {
 				.replace("{tps}", tps == null ? "20.0" : tps)
 				.replace("{ping}", Integer.toString(Math.max(0, ping)))
 				.replace("{rank}", rank == null ? "" : rank)
-				.replace("{player}", playerName == null ? "" : playerName);
+				.replace("{player}", playerName == null ? "" : playerName)
+				.replace("{tip}", tip == null ? "" : tip);
 		return TextFormatter.format(expanded);
 	}
 }

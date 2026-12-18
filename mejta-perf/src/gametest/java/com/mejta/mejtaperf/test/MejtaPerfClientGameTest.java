@@ -90,6 +90,10 @@ public final class MejtaPerfClientGameTest implements FabricClientGameTest {
 		check("entities: the player is counted", chatContains(ctx, "minecraft:player"));
 
 		clearChat(ctx);
+		chat(ctx, "/mperf chunks 3");
+		check("chunks: top chunks header", chatContains(ctx, "MejtaPerf: Top 3 entity chunks"));
+
+		clearChat(ctx);
 		chat(ctx, "/mperf metrics mejtacore");
 		check("metrics: MejtaCore's notification queue gauge", chatContains(ctx, "mejtacore:notify.queue.ingame"));
 		check("metrics: MejtaCore's scheduler timer", chatContains(ctx, "mejtacore:scheduler.tasks"));

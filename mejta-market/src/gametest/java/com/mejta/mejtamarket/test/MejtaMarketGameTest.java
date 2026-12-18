@@ -17,17 +17,22 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 
+import com.mejta.mejtacore.api.MejtaCoreAPI;
+import com.mejta.mejtacore.api.audit.AuditActor;
+import com.mejta.mejtacore.api.rank.Rank;
+import com.mejta.mejtacore.ranks.Ranks;
 import com.mejta.mejtamarket.MarketService;
 import com.mejta.mejtamarket.MejtaMarket;
 import com.mejta.mejtamarket.data.BuyOrder;
 import com.mejta.mejtamarket.data.Lot;
 import com.mejta.mejtamarket.menu.SignInput;
+import com.mejta.mejtamarket.price.PriceBook;
 import com.mejta.mejtamarket.util.MarketItems;
 
 /**
  * Server game test: a headless server with MejtaCore, MejtaMarket and a test economy. Fake players list,
- * buy, place and fill buy orders, and the bot buys a cheap listing; after each step every item and coin is
- * where it belongs, exactly once. Fake players cannot be saved by the game, so the market uses a no-op save.
+ * buy, place and fill buy orders; tests opt-in enforcement for bot buy & order delivery, markprice fairness,
+ * and per-rank fee scaling. Fake players cannot be saved by the game, so the market uses a no-op save.
  */
 public class MejtaMarketGameTest {
 	private static final UUID SELLER = UUID.fromString("00000000-0000-4000-8000-00000000a001");
@@ -46,6 +51,10 @@ public class MejtaMarketGameTest {
 		TestEconomy.BALANCES.put(SELLER, 0L);
 		TestEconomy.BALANCES.put(BUYER, 100_000L);
 		helper.assertTrue(market.closedReason().isEmpty(), Component.literal("market open with the test economy"));
+
+		// Default opt-in is OFF
+		helper.assertTrue(!market.allowBotTrades(SELLER), Component.literal("seller opt-in defaults to false"));
+		helper.assertTrue(!market.allowBotTrades(BUYER), Component.literal("buyer opt-in defaults to false"));
 
 		// Listing: 10 of 16 diamonds, for 50.00. The listing fee (1 %) is paid by the seller.
 		TestEconomy.BALANCES.put(SELLER, 50L);
@@ -91,15 +100,61 @@ public class MejtaMarketGameTest {
 		helper.assertValueEqual(MarketItems.countPlain(buyer.getInventory(), "minecraft:cobblestone"), 32, Component.literal("buyer has 32 cobblestone"));
 		helper.assertValueEqual(TestEconomy.BALANCES.get(BUYER), afterOrder, Component.literal("nothing refunded from a filled order"));
 
-		// The bot buys a cheap diamond (price list 100.00, bot pays up to 75 %), paying from its budget.
+		// Bot opt-in & fair markprice enforcement on botBuy (diamond markprice = 100.00 -> fair buy range [50.00, 75.00])
+		Optional<Lot> fairLot = market.list(seller, 6_000, 1);
+		helper.assertTrue(fairLot.isPresent(), Component.literal("fair diamond listed"));
+		helper.assertTrue(!market.botBuy(fairLot.get()), Component.literal("bot refuses to buy listing without opt-in"));
+		helper.assertTrue(market.setAllowBotTrades(SELLER, true), Component.literal("seller opted in to bot trades"));
+		helper.assertTrue(market.allowBotTrades(SELLER), Component.literal("seller opt-in persisted"));
+
+		// Too cheap (< 0.5x markprice) is refused even with opt-in
+		Optional<Lot> underpricedLot = market.list(seller, 1_000, 1);
+		helper.assertTrue(underpricedLot.isPresent(), Component.literal("underpriced diamond listed"));
+		helper.assertTrue(!market.botBuy(underpricedLot.get()), Component.literal("bot refuses listing below 0.5x markprice"));
+
+		// Fair-priced listing with opt-in succeeds
 		long paidBefore = market.ledger().paidOut();
 		long sellerBefore = TestEconomy.BALANCES.get(SELLER);
-		Optional<Lot> cheap = market.list(seller, 1_000, 1);
-		helper.assertTrue(cheap.isPresent(), Component.literal("cheap diamond listed"));
-		helper.assertTrue(market.botBuy(cheap.get()), Component.literal("bot bought the cheap diamond"));
-		helper.assertValueEqual(market.ledger().paidOut() - paidBefore, 1_000L, Component.literal("bot paid 10.00 from its budget"));
-		helper.assertValueEqual(TestEconomy.BALANCES.get(SELLER), sellerBefore - 10L + 950L, Component.literal("seller paid by the bot"));
-		helper.assertTrue(market.store().lot(cheap.get().id()).isEmpty(), Component.literal("bot's purchase destroyed"));
+		helper.assertTrue(market.botBuy(fairLot.get()), Component.literal("bot bought opted-in fair diamond"));
+		helper.assertValueEqual(market.ledger().paidOut() - paidBefore, 6_000L, Component.literal("bot paid 60.00 from its budget"));
+		helper.assertValueEqual(TestEconomy.BALANCES.get(SELLER), sellerBefore + 5_700L, Component.literal("seller got 57.00 after 5% tax"));
+		helper.assertTrue(market.store().lot(fairLot.get().id()).isEmpty(), Component.literal("bot's purchase destroyed"));
+
+		// Bot opt-in & fair markprice enforcement on botFill (diamond markprice = 100.00 -> fair order range [115.00, 200.00])
+		Optional<BuyOrder> fairOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 12_000);
+		helper.assertTrue(fairOrder.isPresent(), Component.literal("fair buy order placed"));
+		helper.assertTrue(!market.botFill(fairOrder.get(), 1), Component.literal("bot refuses to deliver into order without opt-in"));
+		helper.assertTrue(market.setAllowBotTrades(BUYER, true), Component.literal("buyer opted in to bot delivery"));
+		Optional<BuyOrder> cheapOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 8_000);
+		helper.assertTrue(cheapOrder.isPresent(), Component.literal("under-sellPrice buy order placed"));
+		helper.assertTrue(!market.botFill(cheapOrder.get(), 1), Component.literal("bot refuses order below sellPrice"));
+		Optional<BuyOrder> overpricedOrder = market.placeOrder(buyer, Items.DIAMOND, 1, 25_000);
+		helper.assertTrue(overpricedOrder.isPresent(), Component.literal("over-band buy order placed"));
+		helper.assertTrue(!market.botFill(overpricedOrder.get(), 1), Component.literal("bot refuses order above band x markprice"));
+
+		helper.assertTrue(market.botFill(fairOrder.get(), 1), Component.literal("bot delivered into opted-in fair order"));
+		helper.assertValueEqual(market.collectAll(buyer), 1, Component.literal("buyer collected bot-delivered diamond"));
+		helper.assertValueEqual(MarketItems.countPlain(buyer.getInventory(), "minecraft:diamond"), 11, Component.literal("buyer now has 11 diamonds"));
+
+		// Per-rank lower auction fees: configure a rank with 1% sales tax & 0% listing fee
+		Ranks.get().loadRanks(List.of(
+				new Rank("free", "Free", "", "#AAAAAA", 0, null, List.of("mejtamarket.listings.max.10")),
+				new Rank("vip", "VIP", "", "#55FF55", 10, "free", List.of("mejtamarket.fees.sales_tax.1.0", "mejtamarket.fees.listing.0.0"))), "free");
+		helper.assertTrue(MejtaCoreAPI.ranks().setRank(level.getServer(), AuditActor.system("test"), SELLER, "market_seller", "vip", "test"),
+				Component.literal("assigned vip rank"));
+		helper.assertValueEqual(market.listingFeePercent(SELLER), 0.0, Component.literal("vip listing fee is 0%"));
+		helper.assertValueEqual(market.salesTaxPercent(SELLER), 1.0, Component.literal("vip sales tax is 1%"));
+		long vipSellerBefore = TestEconomy.BALANCES.get(SELLER);
+		Optional<Lot> vipLot = market.list(seller, 1_000, 1);
+		helper.assertTrue(vipLot.isPresent(), Component.literal("vip listed with 0% fee"));
+		helper.assertValueEqual(TestEconomy.BALANCES.get(SELLER), vipSellerBefore, Component.literal("no listing fee charged"));
+		helper.assertValueEqual(market.buy(buyer, vipLot.get().id()), MarketService.BuyResult.BOUGHT, Component.literal("vip lot bought"));
+		helper.assertValueEqual(TestEconomy.BALANCES.get(SELLER), vipSellerBefore + 990L, Component.literal("vip seller got 9.90 after 1% tax"));
+
+		// Bot keeps listings stocked at markprice sellPrice (botList)
+		Optional<Lot> botStock = market.botList(Items.IRON_INGOT, 4, 1_200 * 4L);
+		helper.assertTrue(botStock.isPresent(), Component.literal("bot listed iron ingots"));
+		helper.assertValueEqual(botStock.get().seller(), PriceBook.BOT, Component.literal("bot lot owned by MarketBot"));
 
 		// A search for a price-list item nobody sells counts as interest, and the bot plans to bring some.
 		Optional<String> coming = MejtaMarket.bot().searched(buyer, "oak log");

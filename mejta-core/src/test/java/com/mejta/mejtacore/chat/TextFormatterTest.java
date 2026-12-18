@@ -48,5 +48,22 @@ class TextFormatterTest {
 				Component.literal("Steve"),
 				Component.literal("{prefix} literal"));
 		assertEquals("[Nitro] Steve: {prefix} literal", rendered.getString());
+
+		MutableComponent withExplicitTag = ChatManager.renderTemplate(
+				"{prefix}{tag}{name}&7: &f{message}",
+				Component.literal("[VIP] "),
+				Component.literal("[Builder] "),
+				Component.literal("Alex"),
+				Component.literal("hi"));
+		assertEquals("[VIP] [Builder] Alex: hi", withExplicitTag.getString());
+
+		// Existing templates without {tag} still display the tag automatically before {name}
+		MutableComponent legacyTemplate = ChatManager.renderTemplate(
+				"{prefix}{name}&7: &f{message}",
+				Component.literal("[VIP] "),
+				Component.literal("[Chef] "),
+				Component.literal("Alex"),
+				Component.literal("hi"));
+		assertEquals("[VIP] [Chef] Alex: hi", legacyTemplate.getString());
 	}
 }

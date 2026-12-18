@@ -21,11 +21,22 @@ class SmpSettingsTest {
 			assertFalse(s.description().isBlank(), s.key());
 			assertTrue(s.key().contains("."), "every key has a group prefix for the settings menu: " + s.key());
 		}
-		assertEquals(32, keys.size(), "a setting was added or removed: update the README's settings table");
+		assertEquals(36, keys.size(), "a setting was added or removed: update the README's settings table");
 		assertTrue(SmpSettings.DROPS_STACK.isExperimental(), "piles bigger than a stack are experimental");
+		assertEquals(true, SmpSettings.AFK_TAB_LABEL.defaultValue());
+		assertEquals(true, SmpSettings.AFK_AUTO_POSE.defaultValue());
 		assertEquals(false, SmpSettings.TAB_HEADER_FOOTER_ENABLED.defaultValue());
 		assertEquals("&6&lMEJTA SMP\\n&7Online: &f{online}/{max} &8| &7TPS: &a{tps}", SmpSettings.TAB_HEADER.defaultValue());
-		assertEquals("&7Ping: &b{ping}ms &8| &7Rank: {rank}", SmpSettings.TAB_FOOTER.defaultValue());
+		assertEquals("&7Ping: &b{ping}ms &8| &7Rank: {rank}\\n&e{tip}", SmpSettings.TAB_FOOTER.defaultValue());
+		assertEquals("/quests \u2014 Daily & weekly rewards|/crates claim \u2014 Claim your rank keys|Link Discord with /link|Voice Chat: mejta.de:24454",
+				SmpSettings.TAB_FOOTER_TIPS.defaultValue());
+		assertEquals(15, SmpSettings.TAB_TIP_INTERVAL_SECONDS.defaultValue());
+		assertTrue(SmpSettings.TAB_TIP_INTERVAL_SECONDS.isValid(5));
+		assertTrue(SmpSettings.TAB_TIP_INTERVAL_SECONDS.isValid(300));
+		assertFalse(SmpSettings.TAB_TIP_INTERVAL_SECONDS.isValid(4));
+		assertFalse(SmpSettings.TAB_TIP_INTERVAL_SECONDS.isValid(301));
+		assertTrue(SmpSettings.TAB_FOOTER_TIPS.isValid(""));
+		assertFalse(SmpSettings.TAB_FOOTER_TIPS.isValid("\u00a7eBad"));
 		assertTrue(SmpSettings.TAB_HEADER.isValid(""));
 		assertFalse(SmpSettings.TAB_HEADER.isValid("x".repeat(257)));
 		assertFalse(SmpSettings.TAB_FOOTER.isValid("\u00a7aNo section sign"));

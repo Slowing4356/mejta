@@ -26,6 +26,8 @@ import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.economy.EconomyResult;
+import com.mejta.mejtacore.api.notify.Notification;
+import com.mejta.mejtacore.api.notify.Severity;
 import com.mejta.mejtacrates.data.Crate;
 import com.mejta.mejtacrates.data.CrateStore;
 import com.mejta.mejtacrates.data.KeySerial;
@@ -35,6 +37,7 @@ import com.mejta.mejtacrates.data.Reward;
 import com.mejta.mejtacrates.data.Roll;
 import com.mejta.mejtacrates.menu.OpeningAnimation;
 import com.mejta.mejtacrates.util.ItemJson;
+import com.mejta.mejtacrates.world.CrateHolograms;
 
 /**
  * Keys, openings and rewards. Every method runs on the server thread.
@@ -412,11 +415,26 @@ public final class CrateService {
 				.append(Component.literal(rewardName).withStyle(ChatFormatting.AQUA))
 				.append(Component.literal(" from ").withStyle(ChatFormatting.GREEN)).append(crateName)
 				.append(Component.literal("!").withStyle(ChatFormatting.GREEN)));
+		if (config.get(CrateSettings.HOLOGRAM_FIREWORKS)) {
+			CrateHolograms.spawnWinFirework(player);
+		}
 		if (shouldBroadcast(reward, crate)) {
 			server.getPlayerList().broadcastSystemMessage(Component.literal(name + " won ").withStyle(ChatFormatting.YELLOW)
 					.append(Component.literal(rewardName).withStyle(ChatFormatting.AQUA))
 					.append(Component.literal(" from ").withStyle(ChatFormatting.YELLOW)).append(crateName)
 					.append(Component.literal("!").withStyle(ChatFormatting.YELLOW)), false);
+			String crateDisplayName = crate.map(Crate::name).orElse(opening.crateName());
+			String chanceText = crate.map(c -> Roll.percent(Roll.chance(reward, pool(c)))).orElse("?");
+			MejtaCoreAPI.notifications().publish(Notification.builder(MejtaCrates.ID, "mejtacrates.win")
+					.severity(Severity.INFO)
+					.title(name + " won " + rewardName)
+					.message(name + " won " + rewardName + " from " + crateDisplayName + " (" + chanceText + ")")
+					.field("player", name)
+					.field("uuid", player.getUUID().toString())
+					.field("crate", crateDisplayName)
+					.field("reward", rewardName)
+					.field("chance", chanceText)
+					.build());
 		}
 
 		if (!problems.isEmpty() || config.get(CrateSettings.AUDIT_OPENINGS)) {

@@ -1,9 +1,12 @@
 package com.mejta.mejtaperf.profiler;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -22,6 +25,14 @@ import java.util.regex.Pattern;
 public final class Attribution {
 	public static final String MINECRAFT = "minecraft";
 	public static final String JAVA = "java";
+	public static final String CHUNKSMITH = "chunksmith";
+	public static final String UNLOADED_ACTIVITY = "unloadedactivity";
+	public static final double WORLDGEN_SPIKE_THRESHOLD = 0.25;
+
+	/** Warning produced when Chunksmith or UnloadedActivity accounts for &gt;= 25% of busy samples. */
+	public record WorldgenSpike(long chunksmithSamples, double chunksmithShare,
+			long unloadedActivitySamples, double unloadedActivityShare, String message) {
+	}
 
 	private static final Pattern MIXIN_METHOD = Pattern.compile("^[a-zA-Z]+\\$[a-z0-9]+\\$([a-z][a-z0-9_-]*)\\$.+");
 
@@ -37,7 +48,7 @@ public final class Attribution {
 		Map<String, String> classCache = new HashMap<>();
 		this.classOwner = name -> classCache.computeIfAbsent(name, n -> {
 			String owner = classOwner.apply(n);
-			return owner != null ? owner : fallbackOwner(n, modIds);
+			return owner != null ? canonicalOwner(owner) : fallbackOwner(n, modIds);
 		});
 		this.modIds = modIds;
 	}
@@ -49,11 +60,30 @@ public final class Attribution {
 			String cls = dot < 0 ? f : f.substring(0, dot);
 			String method = dot < 0 ? "" : f.substring(dot + 1);
 			Matcher m = MIXIN_METHOD.matcher(method);
-			if (m.matches() && modIds.contains(m.group(1))) {
-				return m.group(1);
+			if (m.matches()) {
+				String mixinOwner = m.group(1);
+				String canonical = canonicalOwner(mixinOwner);
+				if (modIds.contains(mixinOwner) || CHUNKSMITH.equals(canonical) || UNLOADED_ACTIVITY.equals(canonical)) {
+					return canonical;
+				}
 			}
 			return classOwner.apply(stripHidden(cls));
 		});
+	}
+
+	/** Normalises known aliases (e.g. {@code unloaded-activity} / {@code unloaded_activity}) to canonical mod IDs. */
+	public static String canonicalOwner(String owner) {
+		if (owner == null) {
+			return null;
+		}
+		String norm = owner.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
+		if (norm.equals(CHUNKSMITH)) {
+			return CHUNKSMITH;
+		}
+		if (norm.equals(UNLOADED_ACTIVITY)) {
+			return UNLOADED_ACTIVITY;
+		}
+		return owner;
 	}
 
 	/** {@code Foo$$Lambda/0x1234} and similar generated classes belong to {@code Foo}. */
@@ -76,11 +106,53 @@ public final class Attribution {
 		}
 		String[] parts = cls.split("\\.");
 		for (int i = parts.length - 2; i >= 0; i--) {
-			if (modIds.contains(parts[i]) && !parts[i].equals(MINECRAFT) && !parts[i].equals(JAVA)) {
-				return parts[i];
+			String part = parts[i];
+			if (modIds.contains(part) && !part.equals(MINECRAFT) && !part.equals(JAVA)) {
+				return canonicalOwner(part);
+			}
+			String norm = part.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
+			if (norm.equals(CHUNKSMITH) || norm.contains(CHUNKSMITH)) {
+				return CHUNKSMITH;
+			}
+			if (norm.equals(UNLOADED_ACTIVITY) || norm.contains(UNLOADED_ACTIVITY)) {
+				return UNLOADED_ACTIVITY;
 			}
 		}
 		return "unknown";
+	}
+
+	/**
+	 * Checks whether {@code chunksmith} or {@code unloadedactivity} accounts for at least 25% of busy
+	 * samples, returning a structured warning advising staff to pause or throttle background worldgen or
+	 * unloaded chunk simulation.
+	 */
+	public static Optional<WorldgenSpike> detectWorldgenSpike(Map<String, Long> byMod, long busySamples) {
+		if (busySamples <= 0 || byMod == null || byMod.isEmpty()) {
+			return Optional.empty();
+		}
+		long cs = byMod.getOrDefault(CHUNKSMITH, 0L);
+		long ua = byMod.getOrDefault(UNLOADED_ACTIVITY, 0L);
+		boolean csSpike = cs * 4L >= busySamples;
+		boolean uaSpike = ua * 4L >= busySamples;
+		if (!csSpike && !uaSpike) {
+			return Optional.empty();
+		}
+		double csShare = cs / (double) busySamples;
+		double uaShare = ua / (double) busySamples;
+		List<String> culprits = new ArrayList<>();
+		if (csSpike) {
+			culprits.add(String.format(Locale.ROOT, "chunksmith %.1f%%", csShare * 100));
+		}
+		if (uaSpike) {
+			culprits.add(String.format(Locale.ROOT, "unloadedactivity %.1f%%", uaShare * 100));
+		}
+		String message = "Background worldgen/unloaded-chunk spike (" + String.join(", ", culprits)
+				+ " of busy samples). Pause or throttle Chunksmith background worldgen or UnloadedActivity simulation.";
+		return Optional.of(new WorldgenSpike(cs, csShare, ua, uaShare, message));
+	}
+
+	public static Optional<WorldgenSpike> detectWorldgenSpike(ProfileReport.Summary summary) {
+		return summary == null ? Optional.empty() : detectWorldgenSpike(summary.byMod(), summary.busy());
 	}
 
 	static boolean isVanilla(String owner) {

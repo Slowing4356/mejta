@@ -21,5 +21,8 @@ class RecordsTest {
 		assertEquals(order, BuyOrder.fromJson(order.toJson()).orElseThrow());
 		assertEquals(54 * 5, order.escrow());
 		assertThrows(IllegalArgumentException.class, () -> order.withFill("y", 55));
+
+		MarketPrefs prefs = new MarketPrefs(new UUID(0, 7), true);
+		assertEquals(prefs, MarketPrefs.fromJson(prefs.toJson()).orElseThrow());
 	}
 }

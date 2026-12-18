@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -48,6 +49,14 @@ public final class CrateHooks {
 			return InteractionResult.FAIL;
 		});
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> block(level, pos).isEmpty());
+		PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, blockEntity) -> {
+			if (level instanceof ServerLevel sl && MejtaCrates.holograms() != null) {
+				String dim = sl.dimension().identifier().toString();
+				if (MejtaCrates.holograms().hasTrackedHologram(dim, pos.getX(), pos.getY(), pos.getZ())) {
+					MejtaCrates.holograms().onBlockRemoved(dim, pos.getX(), pos.getY(), pos.getZ());
+				}
+			}
+		});
 	}
 
 	private static Optional<CrateStore.CrateBlock> block(Level level, BlockPos pos) {

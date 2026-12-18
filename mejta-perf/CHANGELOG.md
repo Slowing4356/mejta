@@ -1,5 +1,13 @@
 # MejtaPerf changelog
 
+## 1.1.0
+
+Requires MejtaCore 2.2.0 or newer, below 3.0.0.
+
+- **Always-on watchdog defaults:** `alerts.mspt_threshold` is now `45` ms, `alerts.sustain_seconds` is `15` s, and `alerts.auto_profile` is enabled by default (no longer experimental). Added `watchdog.warn_worldgen_spikes` (`true`) and `watchdog.chunk_top_limit` (`5`, range `1..15`).
+- **Top laggy chunks (`ChunkInspector`):** scans loaded entities grouped by `ChunkPos` and reports top entity-heavy chunks with exact `/tp` coordinates in lag logs, `mejtaperf.lag` notifications, and `/mperf chunks [limit]`.
+- **Chunksmith / UnloadedActivity spike warnings:** recognizes `chunksmith` and `unloadedactivity` packages, mod IDs, and mixin handlers; logs a warning and includes a `worldgen_spike` field on `mejtaperf.profiler` and auto-profile `mejtaperf.lag` notifications when either reaches >= 25% of busy samples.
+
 ## 1.0.0
 
 First release. Requires MejtaCore 1.3.0 or newer, below 2.0.0 (API version 4); built and tested against MejtaCore 1.4.0.

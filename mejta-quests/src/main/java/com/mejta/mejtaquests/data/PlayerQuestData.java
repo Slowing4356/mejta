@@ -1,8 +1,12 @@
 package com.mejta.mejtaquests.data;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -14,7 +18,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
- * Per-player quest progress for the current daily and weekly periods. Immutable value object
+ * Per-player quest progress, daily streak, and daily reroll state. Immutable value object
  * persisted to {@code mejta-data/mejtaquests/store/players/<uuid>.json}.
  */
 public record PlayerQuestData(
@@ -22,7 +26,13 @@ public record PlayerQuestData(
 		String dailyPeriod,
 		Map<String, QuestEntry> daily,
 		String weeklyPeriod,
-		Map<String, QuestEntry> weekly) {
+		Map<String, QuestEntry> weekly,
+		int dailyStreak,
+		String lastCompletedDay,
+		String rerollDay,
+		int rerollsUsed,
+		List<String> rerolledIds,
+		int extraPoolOffset) {
 
 	public record QuestEntry(int progress, boolean claimed, Set<String> visited) {
 		public static final QuestEntry EMPTY = new QuestEntry(0, false, Set.of());
@@ -75,24 +85,41 @@ public record PlayerQuestData(
 	public record ProgressResult(PlayerQuestData data, int before, int after, boolean changed, boolean justCompleted) {
 	}
 
+	public PlayerQuestData(
+			String name,
+			String dailyPeriod,
+			Map<String, QuestEntry> daily,
+			String weeklyPeriod,
+			Map<String, QuestEntry> weekly) {
+		this(name, dailyPeriod, daily, weeklyPeriod, weekly, 0, "", "", 0, List.of(), 0);
+	}
+
 	public PlayerQuestData {
 		name = name == null ? "" : name;
 		dailyPeriod = dailyPeriod == null ? "" : dailyPeriod;
 		daily = daily == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(daily));
 		weeklyPeriod = weeklyPeriod == null ? "" : weeklyPeriod;
 		weekly = weekly == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(weekly));
+		dailyStreak = Math.max(0, dailyStreak);
+		lastCompletedDay = lastCompletedDay == null ? "" : lastCompletedDay;
+		rerollDay = rerollDay == null ? "" : rerollDay;
+		rerollsUsed = Math.max(0, rerollsUsed);
+		rerolledIds = rerolledIds == null || rerolledIds.isEmpty() ? List.of() : List.copyOf(rerolledIds);
+		extraPoolOffset = Math.max(0, extraPoolOffset);
 	}
 
 	public static PlayerQuestData empty(String name, String dailyPeriod, String weeklyPeriod) {
-		return new PlayerQuestData(name, dailyPeriod, Map.of(), weeklyPeriod, Map.of());
+		return new PlayerQuestData(name, dailyPeriod, Map.of(), weeklyPeriod, Map.of(),
+				0, "", dailyPeriod == null ? "" : dailyPeriod, 0, List.of(), 0);
 	}
 
-	/** Ensures daily and weekly maps match the current periods, resetting stale periods cleanly. */
+	/** Ensures daily and weekly maps match the current periods, resetting stale periods cleanly while preserving streak. */
 	public PlayerQuestData forPeriods(String currentName, String currentDaily, String currentWeekly) {
 		String resolvedName = currentName != null && !currentName.isEmpty() ? currentName : name;
 		boolean dailyMatch = Objects.equals(dailyPeriod, currentDaily);
 		boolean weeklyMatch = Objects.equals(weeklyPeriod, currentWeekly);
-		if (dailyMatch && weeklyMatch && resolvedName.equals(name)) {
+		boolean rerollMatch = Objects.equals(rerollDay, currentDaily);
+		if (dailyMatch && weeklyMatch && rerollMatch && resolvedName.equals(name)) {
 			return this;
 		}
 		return new PlayerQuestData(
@@ -100,7 +127,13 @@ public record PlayerQuestData(
 				currentDaily,
 				dailyMatch ? daily : Map.of(),
 				currentWeekly,
-				weeklyMatch ? weekly : Map.of());
+				weeklyMatch ? weekly : Map.of(),
+				dailyStreak,
+				lastCompletedDay,
+				currentDaily,
+				rerollMatch ? rerollsUsed : 0,
+				rerollMatch ? rerolledIds : List.of(),
+				rerollMatch ? extraPoolOffset : 0);
 	}
 
 	public QuestEntry entry(QuestDefinition quest) {
@@ -157,6 +190,60 @@ public record PlayerQuestData(
 		return Optional.of(withEntry(quest.cycle(), quest.id(), claimedEntry));
 	}
 
+	/**
+	 * Records completion of all active daily quests for {@code currentDailyDay}, incrementing the streak
+	 * if {@code lastCompletedDay} was yesterday, or resetting to 1 otherwise. No-op if already recorded today.
+	 */
+	public Optional<PlayerQuestData> advanceDailyStreak(String currentDailyDay) {
+		if (currentDailyDay == null || currentDailyDay.isBlank() || currentDailyDay.equals(lastCompletedDay)) {
+			return Optional.empty();
+		}
+		int nextStreak = isYesterday(lastCompletedDay, currentDailyDay) ? dailyStreak + 1 : 1;
+		return Optional.of(new PlayerQuestData(
+				name, dailyPeriod, daily, weeklyPeriod, weekly,
+				nextStreak, currentDailyDay,
+				rerollDay, rerollsUsed, rerolledIds, extraPoolOffset));
+	}
+
+	/** Active streak count for display (0 if neither today nor yesterday was completed). */
+	public int effectiveDailyStreak(String currentDailyDay) {
+		if (dailyStreak <= 0 || currentDailyDay == null || currentDailyDay.isBlank() || lastCompletedDay.isBlank()) {
+			return 0;
+		}
+		if (currentDailyDay.equals(lastCompletedDay) || isYesterday(lastCompletedDay, currentDailyDay)) {
+			return dailyStreak;
+		}
+		return 0;
+	}
+
+	/** Records a daily quest reroll for {@code day}, clearing partial progress on {@code replacedId}. */
+	public PlayerQuestData withReroll(String day, String replacedId, int offsetStep) {
+		boolean sameDay = Objects.equals(day, rerollDay);
+		Map<String, QuestEntry> nextDaily = new LinkedHashMap<>(daily);
+		nextDaily.remove(replacedId);
+		List<String> nextRerolled = new ArrayList<>(sameDay ? rerolledIds : List.of());
+		nextRerolled.add(replacedId);
+		int nextUsed = (sameDay ? rerollsUsed : 0) + 1;
+		int nextOffset = (sameDay ? extraPoolOffset : 0) + Math.max(1, offsetStep);
+		return new PlayerQuestData(
+				name, dailyPeriod, nextDaily, weeklyPeriod, weekly,
+				dailyStreak, lastCompletedDay,
+				day, nextUsed, nextRerolled, nextOffset);
+	}
+
+	private static boolean isYesterday(String candidateDay, String today) {
+		if (candidateDay == null || candidateDay.isBlank() || today == null || today.isBlank()) {
+			return false;
+		}
+		try {
+			LocalDate prev = LocalDate.parse(candidateDay);
+			LocalDate cur = LocalDate.parse(today);
+			return prev.plusDays(1).equals(cur);
+		} catch (DateTimeParseException e) {
+			return false;
+		}
+	}
+
 	private Map<String, QuestEntry> mapFor(QuestCycle cycle) {
 		return cycle == QuestCycle.DAILY ? daily : weekly;
 	}
@@ -165,8 +252,10 @@ public record PlayerQuestData(
 		Map<String, QuestEntry> copy = new LinkedHashMap<>(mapFor(cycle));
 		copy.put(questId, entry);
 		return cycle == QuestCycle.DAILY
-				? new PlayerQuestData(name, dailyPeriod, copy, weeklyPeriod, weekly)
-				: new PlayerQuestData(name, dailyPeriod, daily, weeklyPeriod, copy);
+				? new PlayerQuestData(name, dailyPeriod, copy, weeklyPeriod, weekly,
+						dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset)
+				: new PlayerQuestData(name, dailyPeriod, daily, weeklyPeriod, copy,
+						dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset);
 	}
 
 	public JsonObject toJson() {
@@ -176,6 +265,22 @@ public record PlayerQuestData(
 		obj.add("daily", encodeMap(daily));
 		obj.addProperty("weekly_period", weeklyPeriod);
 		obj.add("weekly", encodeMap(weekly));
+		obj.addProperty("daily_streak", dailyStreak);
+		if (!lastCompletedDay.isEmpty()) {
+			obj.addProperty("last_completed_day", lastCompletedDay);
+		}
+		if (!rerollDay.isEmpty()) {
+			obj.addProperty("reroll_day", rerollDay);
+		}
+		obj.addProperty("rerolls_used", rerollsUsed);
+		if (!rerolledIds.isEmpty()) {
+			JsonArray arr = new JsonArray();
+			for (String id : rerolledIds) {
+				arr.add(id);
+			}
+			obj.add("rerolled_ids", arr);
+		}
+		obj.addProperty("extra_pool_offset", extraPoolOffset);
 		return obj;
 	}
 
@@ -183,12 +288,45 @@ public record PlayerQuestData(
 		if (obj == null) {
 			return empty(fallbackName, "", "");
 		}
-		String name = obj.has("name") && obj.get("name").isJsonPrimitive() ? obj.get("name").getAsString() : fallbackName;
-		String dailyPeriod = obj.has("daily_period") && obj.get("daily_period").isJsonPrimitive() ? obj.get("daily_period").getAsString() : "";
-		String weeklyPeriod = obj.has("weekly_period") && obj.get("weekly_period").isJsonPrimitive() ? obj.get("weekly_period").getAsString() : "";
+		String name = str(obj, "name", fallbackName);
+		String dailyPeriod = str(obj, "daily_period", "");
+		String weeklyPeriod = str(obj, "weekly_period", "");
 		Map<String, QuestEntry> daily = decodeMap(obj.has("daily") && obj.get("daily").isJsonObject() ? obj.getAsJsonObject("daily") : null);
 		Map<String, QuestEntry> weekly = decodeMap(obj.has("weekly") && obj.get("weekly").isJsonObject() ? obj.getAsJsonObject("weekly") : null);
-		return new PlayerQuestData(name, dailyPeriod, daily, weeklyPeriod, weekly);
+		int dailyStreak = intVal(obj, "daily_streak", intVal(obj, "dailyStreak", 0));
+		String lastCompletedDay = str(obj, "last_completed_day", str(obj, "lastCompletedDay", ""));
+		String rerollDay = str(obj, "reroll_day", str(obj, "rerollDay", dailyPeriod));
+		int rerollsUsed = intVal(obj, "rerolls_used", intVal(obj, "rerollsUsed", 0));
+		List<String> rerolledIds = decodeStringList(obj.has("rerolled_ids") ? obj.get("rerolled_ids") : obj.get("rerolledIds"));
+		int extraPoolOffset = intVal(obj, "extra_pool_offset", intVal(obj, "extraPoolOffset", rerolledIds.size()));
+		return new PlayerQuestData(
+				name, dailyPeriod, daily, weeklyPeriod, weekly,
+				dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset);
+	}
+
+	private static String str(JsonObject obj, String key, String fallback) {
+		return obj.has(key) && obj.get(key).isJsonPrimitive() ? obj.get(key).getAsString() : fallback;
+	}
+
+	private static int intVal(JsonObject obj, String key, int fallback) {
+		return obj.has(key) && obj.get(key).isJsonPrimitive() && obj.get(key).getAsJsonPrimitive().isNumber()
+				? obj.get(key).getAsInt() : fallback;
+	}
+
+	private static List<String> decodeStringList(JsonElement el) {
+		if (el == null || !el.isJsonArray()) {
+			return List.of();
+		}
+		List<String> out = new ArrayList<>();
+		for (JsonElement item : el.getAsJsonArray()) {
+			if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) {
+				String s = item.getAsString();
+				if (!s.isBlank()) {
+					out.add(s);
+				}
+			}
+		}
+		return out;
 	}
 
 	private static JsonObject encodeMap(Map<String, QuestEntry> map) {

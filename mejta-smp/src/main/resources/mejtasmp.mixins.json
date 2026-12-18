@@ -3,6 +3,7 @@
 	"package": "com.mejta.mejtasmp.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
+		"AfkTabLabelMixin",
 		"EndPortalMixin",
 		"EntityRemovalMixin",
 		"ExperienceOrbAccessor",

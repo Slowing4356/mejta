@@ -33,6 +33,7 @@ public final class QolHelp {
 			new Entry("/back", "/back", "return to where you were before teleporting or dying", Cmds.available(Features.BACK)),
 			new Entry("/spawn", "/spawn", "go to spawn", Cmds.available(Features.SPAWN)),
 			new Entry("/warps", "/warps", "list the server's warps", Cmds.available(Features.WARP)),
+			new Entry("/biomes", "/biomes", "browse biome warps", Cmds.available(Features.WARP)),
 			new Entry("/warp <name>", "/warp ", "go to a warp", Cmds.available(Features.WARP)),
 			new Entry("/rtp", "/rtp", "teleport to a random place", Cmds.available(Features.RTP)),
 			new Entry("/ec", "/ec", "open your ender chest", Cmds.available(QolSettings.ENDERCHEST_ENABLED, QolPermissions.ENDERCHEST)),
@@ -51,12 +52,14 @@ public final class QolHelp {
 			new Entry("/rename <name|clear>", "/rename ", "rename the item in your hand", Cmds.available(QolSettings.RENAME_ENABLED, QolPermissions.RENAME)),
 			new Entry("/deathmsg <set|clear|view>", "/deathmsg ", "customize your death message", Cmds.available(QolSettings.DEATHMSG_ENABLED, QolPermissions.DEATHMSG)),
 			new Entry("/trail [type|off]", "/trail ", "equip a cosmetic particle trail", Cmds.available(QolSettings.TRAIL_ENABLED, QolPermissions.TRAIL)),
+			new Entry("/playtime [player]", "/playtime", "view playtime and claim cosmetic milestones", Cmds.available(QolSettings.PLAYTIME_ENABLED, QolPermissions.PLAYTIME)),
+			new Entry("/light", "/light", "toggle builder night vision", Cmds.available(QolSettings.LIGHT_ENABLED, QolPermissions.LIGHT)),
 			new Entry("/nick <name|off>", "/nick ", "change or clear your nickname", Cmds.available(QolSettings.NICK_ENABLED, QolPermissions.NICK)),
 			new Entry("/condense", "/condense", "compact materials in your inventory into blocks", Cmds.available(QolSettings.CONDENSE_ENABLED, QolPermissions.CONDENSE)),
 			new Entry("/afk", "/afk", "mark yourself as away", Cmds.available(QolSettings.AFK_ENABLED, QolPermissions.AFK)),
 			new Entry("/r <message>", "/r ", "reply to your last private message", Cmds.available(QolSettings.REPLY_ENABLED, QolPermissions.REPLY)),
 			new Entry("/setspawn", "/setspawn", "set the /spawn point here", Cmds.available(QolSettings.SPAWN_ENABLED, QolPermissions.SETSPAWN)),
-			new Entry("/setwarp, /delwarp <name>", "/setwarp ", "create or delete a warp", Cmds.available(QolSettings.WARPS_ENABLED, QolPermissions.WARPS_MANAGE)),
+			new Entry("/setwarp, /delwarp <name> [category]", "/setwarp ", "create or delete a warp", Cmds.available(QolSettings.WARPS_ENABLED, QolPermissions.WARPS_MANAGE)),
 			new Entry("/homes <player>", "/homes ", "see another player's homes", s -> Cmds.available(Features.HOME).test(s)
 					&& MejtaCoreAPI.hasPermission(s, QolPermissions.HOMES_OTHERS)));
 

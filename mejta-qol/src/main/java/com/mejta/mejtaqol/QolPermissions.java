@@ -97,13 +97,19 @@ public final class QolPermissions {
 	public static final MejtaPermission TRAIL = MejtaPermission.of("mejtaqol.cosmetics.trail", PermissionLevel.MODERATORS)
 			.grantedFrom("plus")
 			.describedAs("Use /trail to equip a cosmetic particle trail");
+	/** @since 2.2.0 */
+	public static final MejtaPermission PLAYTIME = MejtaPermission.of("mejtaqol.playtime", PermissionLevel.ALL)
+			.describedAs("Use /playtime to view playtime and claim cosmetic milestones");
+	/** @since 2.2.0 */
+	public static final MejtaPermission LIGHT = MejtaPermission.of("mejtaqol.light", PermissionLevel.MODERATORS)
+			.describedAs("Use /light to toggle infinite hidden-particle night vision for builders");
 	public static final MejtaPermission ADMIN = MejtaPermission.of("mejtaqol.admin", PermissionLevel.ADMINS)
 			.describedAs("Use /mejtaadmin mejtaqol status");
 
 	public static final MejtaPermission[] ALL = {TPA, TPAHERE, HOME, HOMES_EXTRA, HOMES_OTHERS, BACK, SPAWN, SETSPAWN, WARP, WARPS_MANAGE, RTP,
 			ENDERCHEST, SHULKER_HAND, WORKBENCH, ANVIL, STONECUTTER, GRINDSTONE, SMITHING, LOOM, CARTOGRAPHY, TRASH,
-			HAT, SIT, NICK, CONDENSE, CRAWL, GLOW, RENAME, SIGN_COLOR, ANVIL_COLOR, DEATHMSG, TRAIL, AFK, AFK_KICK_EXEMPT, REPLY,
-			TELEPORT_BYPASS, TELEPORT_WARMUP_SHORT, ADMIN};
+			HAT, SIT, NICK, CONDENSE, CRAWL, GLOW, RENAME, SIGN_COLOR, ANVIL_COLOR, DEATHMSG, TRAIL, PLAYTIME, LIGHT,
+			AFK, AFK_KICK_EXEMPT, REPLY, TELEPORT_BYPASS, TELEPORT_WARMUP_SHORT, ADMIN};
 
 	private QolPermissions() {
 	}

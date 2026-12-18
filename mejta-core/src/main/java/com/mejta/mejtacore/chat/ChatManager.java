@@ -39,11 +39,15 @@ public final class ChatManager implements ChatService {
 	private static final ChatManager INSTANCE = new ChatManager();
 	private static final String FOLDER = "chat";
 
-	public record PlayerChatPrefs(String nickname, String joinMessage, String leaveMessage) {
-		public static final PlayerChatPrefs EMPTY = new PlayerChatPrefs("", "", "");
+	public record PlayerChatPrefs(String nickname, String joinMessage, String leaveMessage, String chatTag) {
+		public static final PlayerChatPrefs EMPTY = new PlayerChatPrefs("", "", "", "");
+
+		public PlayerChatPrefs(String nickname, String joinMessage, String leaveMessage) {
+			this(nickname, joinMessage, leaveMessage, "");
+		}
 
 		public boolean isEmpty() {
-			return nickname.isEmpty() && joinMessage.isEmpty() && leaveMessage.isEmpty();
+			return nickname.isEmpty() && joinMessage.isEmpty() && leaveMessage.isEmpty() && chatTag.isEmpty();
 		}
 
 		public JsonObject toJson() {
@@ -51,12 +55,13 @@ public final class ChatManager implements ChatService {
 			if (!nickname.isEmpty()) obj.addProperty("nickname", nickname);
 			if (!joinMessage.isEmpty()) obj.addProperty("join", joinMessage);
 			if (!leaveMessage.isEmpty()) obj.addProperty("leave", leaveMessage);
+			if (!chatTag.isEmpty()) obj.addProperty("tag", chatTag);
 			return obj;
 		}
 
 		public static PlayerChatPrefs fromJson(JsonObject obj) {
 			if (obj == null) return EMPTY;
-			return new PlayerChatPrefs(str(obj, "nickname"), str(obj, "join"), str(obj, "leave"));
+			return new PlayerChatPrefs(str(obj, "nickname"), str(obj, "join"), str(obj, "leave"), str(obj, "tag"));
 		}
 
 		private static String str(JsonObject obj, String key) {
@@ -135,7 +140,22 @@ public final class ChatManager implements ChatService {
 		if (player == null) return;
 		String clean = nickname == null ? "" : nickname.trim();
 		PlayerChatPrefs current = prefs(player);
-		savePrefs(player, new PlayerChatPrefs(clean, current.joinMessage(), current.leaveMessage()));
+		savePrefs(player, new PlayerChatPrefs(clean, current.joinMessage(), current.leaveMessage(), current.chatTag()));
+	}
+
+	@Override
+	public Optional<String> chatTag(UUID player) {
+		if (player == null) return Optional.empty();
+		String tag = prefs(player).chatTag();
+		return tag.isEmpty() ? Optional.empty() : Optional.of(tag);
+	}
+
+	@Override
+	public void setChatTag(MinecraftServer server, UUID player, String tag) {
+		if (player == null) return;
+		String clean = tag == null ? "" : tag.trim();
+		PlayerChatPrefs current = prefs(player);
+		savePrefs(player, new PlayerChatPrefs(current.nickname(), current.joinMessage(), current.leaveMessage(), clean));
 	}
 
 	public PlayerChatPrefs prefs(UUID player) {
@@ -153,17 +173,17 @@ public final class ChatManager implements ChatService {
 
 	public void setJoinMessage(UUID player, String message) {
 		PlayerChatPrefs current = prefs(player);
-		savePrefs(player, new PlayerChatPrefs(current.nickname(), message == null ? "" : message.trim(), current.leaveMessage()));
+		savePrefs(player, new PlayerChatPrefs(current.nickname(), message == null ? "" : message.trim(), current.leaveMessage(), current.chatTag()));
 	}
 
 	public void setLeaveMessage(UUID player, String message) {
 		PlayerChatPrefs current = prefs(player);
-		savePrefs(player, new PlayerChatPrefs(current.nickname(), current.joinMessage(), message == null ? "" : message.trim()));
+		savePrefs(player, new PlayerChatPrefs(current.nickname(), current.joinMessage(), message == null ? "" : message.trim(), current.chatTag()));
 	}
 
 	public void clearJoinLeave(UUID player) {
 		PlayerChatPrefs current = prefs(player);
-		savePrefs(player, new PlayerChatPrefs(current.nickname(), "", ""));
+		savePrefs(player, new PlayerChatPrefs(current.nickname(), "", "", current.chatTag()));
 	}
 
 	private void savePrefs(UUID player, PlayerChatPrefs next) {
@@ -204,7 +224,11 @@ public final class ChatManager implements ChatService {
 		}
 
 		Component bodyComp = formatForPlayer(sender, rawMessage);
-		return renderTemplate(template, prefixWithSpace, nameComp, bodyComp);
+		String rawTag = prefs(sender.getUUID()).chatTag();
+		Component tagWithSpace = rawTag.isEmpty()
+				? Component.empty()
+				: TextFormatter.format(rawTag).append(Component.literal(" "));
+		return renderTemplate(template, prefixWithSpace, tagWithSpace, nameComp, bodyComp);
 	}
 
 	@Override
@@ -251,20 +275,32 @@ public final class ChatManager implements ChatService {
 		return renderTemplate(template, prefixWithSpace, nameComp, Component.empty());
 	}
 
-	/** Renders a template containing {@code {prefix}}, {@code {name}}, and {@code {message}} placeholders. */
+	/** Renders a template containing {@code {prefix}}, {@code {tag}}, {@code {name}}, and {@code {message}} placeholders. */
 	public static MutableComponent renderTemplate(String template, Component prefix, Component name, Component message) {
+		return renderTemplate(template, prefix, Component.empty(), name, message);
+	}
+
+	/**
+	 * Renders a template containing {@code {prefix}}, {@code {tag}}, {@code {name}}, and {@code {message}} placeholders.
+	 * If {@code {tag}} is not explicitly present in {@code template} and {@code tag} is non-empty, {@code tag} is
+	 * prepended cleanly right before {@code {name}} so existing configs display unlocked chat tags automatically.
+	 */
+	public static MutableComponent renderTemplate(String template, Component prefix, Component tag, Component name, Component message) {
+		boolean hasExplicitTag = template.contains("{tag}");
 		MutableComponent out = Component.empty();
 		int idx = 0;
 		int len = template.length();
 		while (idx < len) {
 			int nextPrefix = template.indexOf("{prefix}", idx);
+			int nextTag = template.indexOf("{tag}", idx);
 			int nextName = template.indexOf("{name}", idx);
 			int nextMsg = template.indexOf("{message}", idx);
 			int best = Integer.MAX_VALUE;
 			int kind = -1;
 			if (nextPrefix >= 0 && nextPrefix < best) { best = nextPrefix; kind = 0; }
-			if (nextName >= 0 && nextName < best) { best = nextName; kind = 1; }
-			if (nextMsg >= 0 && nextMsg < best) { best = nextMsg; kind = 2; }
+			if (nextTag >= 0 && nextTag < best) { best = nextTag; kind = 1; }
+			if (nextName >= 0 && nextName < best) { best = nextName; kind = 2; }
+			if (nextMsg >= 0 && nextMsg < best) { best = nextMsg; kind = 3; }
 			if (kind < 0) {
 				out.append(TextFormatter.format(template.substring(idx)));
 				break;
@@ -274,8 +310,15 @@ public final class ChatManager implements ChatService {
 			}
 			switch (kind) {
 				case 0 -> { out.append(prefix.copy()); idx = best + "{prefix}".length(); }
-				case 1 -> { out.append(name.copy()); idx = best + "{name}".length(); }
-				case 2 -> { out.append(message.copy()); idx = best + "{message}".length(); }
+				case 1 -> { out.append(tag.copy()); idx = best + "{tag}".length(); }
+				case 2 -> {
+					if (!hasExplicitTag && !tag.getString().isEmpty()) {
+						out.append(tag.copy());
+					}
+					out.append(name.copy());
+					idx = best + "{name}".length();
+				}
+				case 3 -> { out.append(message.copy()); idx = best + "{message}".length(); }
 				default -> { idx = len; }
 			}
 		}

@@ -17,6 +17,8 @@ import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.notify.Notification;
 import com.mejta.mejtacore.api.notify.Severity;
 import com.mejta.mejtaperf.metrics.MetricRates;
+import com.mejta.mejtaperf.profiler.Attribution;
+import com.mejta.mejtaperf.tick.ChunkInspector;
 import com.mejta.mejtaperf.tick.LagAlarm;
 import com.mejta.mejtaperf.tick.TickStats;
 
@@ -35,8 +37,8 @@ public final class MejtaPerf implements MejtaAddon {
 	private static final int AUTO_PROFILE_SECONDS = 30;
 
 	/** Settings read once per change. */
-	record Snapshot(boolean alerts, int msptThreshold, int sustainSeconds, boolean recovery, boolean autoProfile, int profilerInterval,
-			int profilerMax) {
+	record Snapshot(boolean alerts, int msptThreshold, int sustainSeconds, boolean recovery, boolean autoProfile,
+			boolean warnWorldgenSpikes, int chunkTopLimit, int profilerInterval, int profilerMax) {
 	}
 
 	private static volatile ConfigHandle config;
@@ -91,8 +93,9 @@ public final class MejtaPerf implements MejtaAddon {
 	private static void settingsChanged() {
 		ConfigHandle c = config;
 		Snapshot s = new Snapshot(c.get(PerfSettings.ALERTS), c.get(PerfSettings.ALERT_MSPT), c.get(PerfSettings.ALERT_SUSTAIN),
-				c.get(PerfSettings.ALERT_RECOVERY), c.get(PerfSettings.ALERT_PROFILE), c.get(PerfSettings.PROFILER_INTERVAL),
-				c.get(PerfSettings.PROFILER_MAX));
+				c.get(PerfSettings.ALERT_RECOVERY), c.get(PerfSettings.ALERT_PROFILE),
+				c.get(PerfSettings.WATCHDOG_WARN_WORLDGEN_SPIKES), c.get(PerfSettings.WATCHDOG_CHUNK_TOP_LIMIT),
+				c.get(PerfSettings.PROFILER_INTERVAL), c.get(PerfSettings.PROFILER_MAX));
 		snapshot = s;
 		reports.keep(c.get(PerfSettings.REPORTS_KEEP));
 		int cooldown = c.get(PerfSettings.ALERT_COOLDOWN);
@@ -158,6 +161,13 @@ public final class MejtaPerf implements MejtaAddon {
 				.filter(r -> r.kind() == com.mejta.mejtacore.api.metrics.MetricSnapshot.Kind.TIMER && !Double.isNaN(r.msPerTick()))
 				.limit(3).toList();
 		String metrics = timers.isEmpty() ? "-" : String.join(", ", timers.stream().map(r -> r.id() + " " + Fmt.ms(r.msPerTick()) + " ms/tick").toList());
+		List<String> topChunks = ChunkInspector.topChunks(ChunkInspector.scan(s), settings.chunkTopLimit());
+		if (topChunks.isEmpty()) {
+			log.warn("Server lag: {} ms/tick mean (TPS {}). No loaded entities found.", Fmt.ms(mean), Fmt.tps(w.tps()));
+		} else {
+			log.warn("Server lag: {} ms/tick mean (TPS {}). Top laggy chunks:\n  {}",
+					Fmt.ms(mean), Fmt.tps(w.tps()), String.join("\n  ", topChunks));
+		}
 		publish(Notification.builder(ID, CHANNEL_LAG)
 				.severity(Severity.WARNING)
 				.title("Server lag: " + Fmt.ms(mean) + " ms per tick")
@@ -170,6 +180,7 @@ public final class MejtaPerf implements MejtaAddon {
 				.field("chunks", Fmt.count(stats.chunks()))
 				.field("entities", Fmt.count(stats.entities()))
 				.field("top_entities", stats.topTypes(3))
+				.field("top_chunks", topChunks.isEmpty() ? "none" : String.join("\n", topChunks))
 				.field("slowest_dimension", slowest)
 				.field("top_metrics", metrics));
 	}
@@ -198,6 +209,8 @@ public final class MejtaPerf implements MejtaAddon {
 	 */
 	static void announce(Profiler.Result result) {
 		String reason = Profiler.publicReason(result.reason());
+		Snapshot settings = snapshot;
+		Attribution.WorldgenSpike spike = settings != null && settings.warnWorldgenSpikes() ? result.worldgenSpike() : null;
 		Notification.Builder n = Notification.builder(ID, CHANNEL_PROFILER).inGameAudience(PerfPermissions.PROFILER);
 		if (result.file() == null) {
 			n.severity(Severity.WARNING).title("Profile not saved")
@@ -207,7 +220,19 @@ public final class MejtaPerf implements MejtaAddon {
 					.message("Profile (" + reason + ") saved to " + PerfReports.relative(result.file()) + ". " + String.join(" ", result.summary()));
 			n.field("report", PerfReports.relative(result.file()));
 		}
+		if (spike != null) {
+			log.warn("Worldgen/unloaded-chunk spike detected ({}): {}", reason, spike.message());
+			n.field("worldgen_spike", spike.message());
+		}
 		MejtaCoreAPI.notifications().publish(n.build());
+		if (spike != null && "lag alert".equals(result.reason()) && settings.alerts()) {
+			publish(Notification.builder(ID, CHANNEL_LAG)
+					.severity(Severity.WARNING)
+					.title("Worldgen / unloaded chunk lag spike")
+					.message(spike.message())
+					.field("worldgen_spike", spike.message())
+					.field("report", result.file() != null ? PerfReports.relative(result.file()) : "-"));
+		}
 	}
 
 	private static void publish(Notification.Builder builder) {

@@ -73,5 +73,25 @@ class KeyAllSchedulerTest {
 		assertTrue(CrateSettings.SPEC.migrationFrom(1).isPresent());
 		assertEquals("mejtacrates.claim", CratePermissions.CLAIM.node());
 		assertEquals(3, CrateSettings.claims(null).size());
+		assertTrue(CrateSettings.HOLOGRAM_ENABLED.defaultValue());
+		assertTrue(CrateSettings.HOLOGRAM_PARTICLES.defaultValue());
+		assertTrue(CrateSettings.HOLOGRAM_FIREWORKS.defaultValue());
+	}
+
+	@Test
+	void bossBarProgressAndActiveWindow() {
+		assertEquals(1.0f, KeyAllScheduler.bossBarProgress(300, 300), 1e-6f);
+		assertEquals(0.5f, KeyAllScheduler.bossBarProgress(150, 300), 1e-6f);
+		assertEquals(1.0f / 300.0f, KeyAllScheduler.bossBarProgress(1, 300), 1e-6f);
+		assertEquals(0.0f, KeyAllScheduler.bossBarProgress(0, 300), 1e-6f);
+		assertEquals(0.0f, KeyAllScheduler.bossBarProgress(-5, 300), 1e-6f);
+		assertEquals(0.0f, KeyAllScheduler.bossBarProgress(10, 0), 1e-6f);
+		assertEquals(1.0f, KeyAllScheduler.bossBarProgress(400, 300), 1e-6f);
+
+		assertTrue(KeyAllScheduler.isCountdownActive(300, 300));
+		assertTrue(KeyAllScheduler.isCountdownActive(1, 300));
+		assertFalse(KeyAllScheduler.isCountdownActive(301, 300));
+		assertFalse(KeyAllScheduler.isCountdownActive(0, 300));
+		assertFalse(KeyAllScheduler.isCountdownActive(10, 0));
 	}
 }

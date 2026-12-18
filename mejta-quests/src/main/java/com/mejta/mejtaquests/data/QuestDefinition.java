@@ -38,7 +38,8 @@ public record QuestDefinition(
 		String fallbackItem,
 		int fallbackCount,
 		String rewardCrate,
-		int rewardAmount) {
+		int rewardAmount,
+		QuestDifficulty difficulty) {
 
 	public static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_.-]{0,63}");
 
@@ -56,7 +57,26 @@ public record QuestDefinition(
 			String fallbackItem,
 			int fallbackCount) {
 		this(id, title, description, cycle, type, targets, required, icon, rewardLabel,
-				rewardCommand, fallbackItem, fallbackCount, "", 1);
+				rewardCommand, fallbackItem, fallbackCount, "", 1, null);
+	}
+
+	public QuestDefinition(
+			String id,
+			String title,
+			String description,
+			QuestCycle cycle,
+			QuestType type,
+			List<String> targets,
+			int required,
+			String icon,
+			String rewardLabel,
+			String rewardCommand,
+			String fallbackItem,
+			int fallbackCount,
+			String rewardCrate,
+			int rewardAmount) {
+		this(id, title, description, cycle, type, targets, required, icon, rewardLabel,
+				rewardCommand, fallbackItem, fallbackCount, rewardCrate, rewardAmount, null);
 	}
 
 	public QuestDefinition {
@@ -88,6 +108,7 @@ public record QuestDefinition(
 		fallbackCount = Math.max(0, Math.min(fallbackCount, 64));
 		rewardCrate = rewardCrate == null ? "" : rewardCrate.trim().toLowerCase(Locale.ROOT);
 		rewardAmount = Math.max(1, Math.min(rewardAmount, 64));
+		difficulty = difficulty == null ? QuestDifficulty.infer(cycle, type, required) : difficulty;
 	}
 
 	/** Whether a registry ID (e.g. {@code regions_unexplored:redwoods} or {@code farmersdelight:beef_stew}) matches this quest. */
@@ -124,9 +145,9 @@ public record QuestDefinition(
 		return !rewardCrate.isEmpty();
 	}
 
-	/** Whether this quest's primary reward targets MejtaCrates ({@code reward_crate} or {@code crates ...}). */
+	/** Whether this quest's primary reward targets MejtaCrates ({@code reward_crate}, blank default tier crate, or {@code crates ...}). */
 	public boolean targetsMejtaCrates() {
-		if (hasRewardCrate()) {
+		if (hasRewardCrate() || rewardCommand.isEmpty()) {
 			return true;
 		}
 		String lower = rewardCommand.toLowerCase(Locale.ROOT);
@@ -174,6 +195,7 @@ public record QuestDefinition(
 		obj.addProperty("title", title);
 		obj.addProperty("description", description);
 		obj.addProperty("cycle", cycle.name());
+		obj.addProperty("difficulty", difficulty.name());
 		obj.addProperty("type", type.name());
 		JsonArray arr = new JsonArray();
 		for (String target : targets) {
@@ -228,9 +250,11 @@ public record QuestDefinition(
 			String rewardCrate = str(obj, "reward_crate");
 			int rewardAmount = obj.has("reward_amount") && obj.get("reward_amount").isJsonPrimitive()
 					? obj.get("reward_amount").getAsInt() : 1;
+			QuestDifficulty difficulty = QuestDifficulty.parse(str(obj, "difficulty"))
+					.orElseGet(() -> QuestDifficulty.infer(cycle.get(), type.get(), required));
 			return Optional.of(new QuestDefinition(id, title, description, cycle.get(), type.get(),
 					targets, required, icon, rewardLabel, rewardCommand, fallbackItem, fallbackCount,
-					rewardCrate, rewardAmount));
+					rewardCrate, rewardAmount, difficulty));
 		} catch (RuntimeException e) {
 			return Optional.empty();
 		}

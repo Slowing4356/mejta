@@ -28,7 +28,7 @@ final class Profiler {
 	 * The outcome of a run, delivered on the server thread, or on the I/O thread once the server has stopped.
 	 * {@code reason} may name who started it.
 	 */
-	record Result(String reason, Path file, List<String> summary, String error) {
+	record Result(String reason, Path file, List<String> summary, String error, Attribution.WorldgenSpike worldgenSpike) {
 	}
 
 	private static final String BY_COMMAND = "started by ";
@@ -182,10 +182,11 @@ final class Profiler {
 				ProfileReport report = new ProfileReport(sampler.tree(),
 						new Attribution(new ModOwners(MejtaPerf.class.getClassLoader()), ModOwners.modIds()));
 				Path file = MejtaPerf.reports().write("profile", run.started, report.render(info));
-				result = new Result(run.reason, file, report.chatLines(5, 5), null);
+				Attribution.WorldgenSpike spike = Attribution.detectWorldgenSpike(report.summary()).orElse(null);
+				result = new Result(run.reason, file, report.chatLines(5, 5), null, spike);
 			} catch (Exception | LinkageError e) {
 				log.error("Could not write the profile report", e);
-				result = new Result(run.reason, null, List.of(), e.getClass().getSimpleName());
+				result = new Result(run.reason, null, List.of(), e.getClass().getSimpleName(), null);
 			}
 			Result r = result;
 			Runnable deliver = () -> {
@@ -197,7 +198,7 @@ final class Profiler {
 			}
 		});
 		if (!queued) {
-			last = new Result(run.reason, null, List.of(), "busy");
+			last = new Result(run.reason, null, List.of(), "busy", null);
 			run.done.accept(last);
 		}
 	}

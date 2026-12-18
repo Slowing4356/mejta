@@ -31,9 +31,11 @@ import com.mejta.mejtacore.api.economy.EconomyResult;
 import com.mejta.mejtacore.api.economy.EconomyService;
 import com.mejta.mejtacore.api.storage.RecordLog;
 import com.mejta.mejtamarket.bot.BotLedger;
+import com.mejta.mejtamarket.bot.BotPolicy;
 import com.mejta.mejtamarket.bot.Demand;
 import com.mejta.mejtamarket.data.BuyOrder;
 import com.mejta.mejtamarket.data.Lot;
+import com.mejta.mejtamarket.data.MarketPrefs;
 import com.mejta.mejtamarket.data.MarketStore;
 import com.mejta.mejtamarket.data.Payout;
 import com.mejta.mejtamarket.logic.Fees;
@@ -192,6 +194,44 @@ public final class MarketService {
 		return prices.reference(itemId, System.currentTimeMillis(), priceList.price(itemId, eco().fractionDigits()), priceParams());
 	}
 
+	/** Whether {@code player} has opted in to allow the market bot to buy their listings and deliver into their buy orders. */
+	public boolean allowBotTrades(UUID player) {
+		return store.allowBotTrades(player, config.get(MarketSettings.BOT_OPT_IN_DEFAULT));
+	}
+
+	/** Updates whether {@code player} allows the market bot to buy their listings and deliver into their buy orders. */
+	public boolean setAllowBotTrades(UUID player, boolean allow) {
+		try {
+			store.saveNow(new MarketPrefs(player, allow));
+			return true;
+		} catch (IOException e) {
+			MejtaMarket.log().error("Could not save bot trade preference for {}", player, e);
+			return false;
+		}
+	}
+
+	/** Updates bot opt-in preference and notifies {@code player}. */
+	public boolean setAllowBotTrades(ServerPlayer player, boolean allow) {
+		if (!setAllowBotTrades(player.getUUID(), allow)) {
+			player.sendSystemMessage(Msg.error("Could not save your preference. Try again."));
+			return false;
+		}
+		player.sendSystemMessage(allow
+				? Msg.success("Bot Purchases & Delivery: ON. " + botName() + " may now buy your fair-priced listings and deliver into your fair buy orders.")
+				: Msg.info("Bot Purchases & Delivery: OFF. " + botName() + " will no longer trade with your listings or buy orders."));
+		return true;
+	}
+
+	/** Active listing fee percent for {@code player}, scaled down by {@code mejtamarket.fees.listing.<n>}. */
+	public double listingFeePercent(UUID player) {
+		return Fees.listingFeePercent(player, config.get(MarketSettings.LISTING_FEE));
+	}
+
+	/** Active sales tax percent for {@code seller}, scaled down by {@code mejtamarket.fees.sales_tax.<n>}. */
+	public double salesTaxPercent(UUID seller) {
+		return Fees.salesTaxPercent(seller, config.get(MarketSettings.SALES_TAX));
+	}
+
 	/** Why the market cannot be used right now, or empty if it can. */
 	public Optional<String> closedReason() {
 		if (!eco().isAvailable()) {
@@ -262,7 +302,7 @@ public final class MarketService {
 			player.sendSystemMessage(Msg.error("You already have " + max + " listings on sale. Cancel one or wait until one sells."));
 			return Optional.empty();
 		}
-		long fee = Fees.percentOf(price, config.get(MarketSettings.LISTING_FEE));
+		long fee = Fees.percentOf(price, listingFeePercent(player.getUUID()));
 		JsonElement item;
 		JsonElement before;
 		try {
@@ -373,7 +413,7 @@ public final class MarketService {
 		if (fromBot) {
 			ledger.received(lot.price(), lot.count());
 		} else {
-			long proceeds = Fees.proceeds(lot.price(), config.get(MarketSettings.SALES_TAX));
+			long proceeds = Fees.proceeds(lot.price(), salesTaxPercent(lot.seller()));
 			tax = lot.price() - proceeds;
 			pay(lot.seller(), lot.sellerName(), proceeds, "market sale #" + lot.id());
 			prices.record(lot.itemId(), now, lot.price(), lot.count(), player.getUUID(), lot.seller());
@@ -387,10 +427,17 @@ public final class MarketService {
 		return BuyResult.BOUGHT;
 	}
 
-	/** The market bot buys a listing: the seller is paid from the bot's budget and the items are destroyed. */
+	/** The market bot buys a listing: the seller must have opted in and priced within the fair markprice range. */
 	public boolean botBuy(Lot lot) {
 		long now = System.currentTimeMillis();
 		if (lot.state() != Lot.State.LISTED || lot.expired(now) || lot.seller().equals(PriceBook.BOT)) {
+			return false;
+		}
+		if (!allowBotTrades(lot.seller()) || !priceList.contains(lot.itemId()) || !isPlainLot(lot)) {
+			return false;
+		}
+		OptionalLong ref = reference(lot.itemId());
+		if (ref.isEmpty() || !BotPolicy.isFairListingPrice(lot.price(), lot.count(), ref.getAsLong(), config.get(MarketSettings.BOT_BUY_FACTOR))) {
 			return false;
 		}
 		long daily = whole(config.get(MarketSettings.BOT_DAILY_BUDGET));
@@ -406,13 +453,28 @@ public final class MarketService {
 			return false;
 		}
 		ledger.boughtItems(lot.count());
-		long proceeds = Fees.proceeds(lot.price(), config.get(MarketSettings.SALES_TAX));
+		long proceeds = Fees.proceeds(lot.price(), salesTaxPercent(lot.seller()));
 		pay(lot.seller(), lot.sellerName(), proceeds, "market sale #" + lot.id());
 		tell(lot.seller(), Msg.success(botName() + " bought your " + lot.count() + " x " + lot.itemName() + " for " + money(lot.price())
 				+ (proceeds < lot.price() ? " (you get " + money(proceeds) + " after tax)" : "") + "."));
 		trade("bot_buy", PriceBook.BOT, botName(), lot.sold(PriceBook.BOT, botName(), now), lot.price(), Map.of("seller", lot.sellerName()));
 		saveState();
 		return true;
+	}
+
+	private boolean isPlainLot(Lot lot) {
+		if (server == null) {
+			return false;
+		}
+		Optional<Item> item = MarketItems.byId(lot.itemId());
+		if (item.isEmpty()) {
+			return false;
+		}
+		try {
+			return ItemJson.encode(registries(), new ItemStack(item.get())).equals(lot.item());
+		} catch (RuntimeException e) {
+			return false;
+		}
 	}
 
 	/** The market bot puts items from the price list on sale (they are created; counted against its daily stock). */
@@ -634,7 +696,7 @@ public final class MarketService {
 			player.sendSystemMessage(Msg.error("You already have " + max + " open buy orders."));
 			return Optional.empty();
 		}
-		long fee = Fees.percentOf(total, config.get(MarketSettings.LISTING_FEE));
+		long fee = Fees.percentOf(total, listingFeePercent(player.getUUID()));
 		ItemStack one = new ItemStack(item);
 		long now = System.currentTimeMillis();
 		BuyOrder order = BuyOrder.open(store.newId(), player.getUUID(), name(player), MarketItems.id(item), one.getHoverName().getString(),
@@ -849,7 +911,7 @@ public final class MarketService {
 			MejtaMarket.log().error("Could not deliver fill {}; it is finished at {}'s next join", pending.id(), pending.sellerName(), e);
 			return;
 		}
-		long proceeds = Fees.proceeds(pending.payAmount(), config.get(MarketSettings.SALES_TAX));
+		long proceeds = Fees.proceeds(pending.payAmount(), salesTaxPercent(pending.payTo()));
 		pay(pending.payTo(), pending.sellerName(), proceeds, "market buy order #" + order.id());
 		if (!toBot) {
 			prices.record(order.itemId(), now, pending.payAmount(), pending.count(), order.owner(), pending.payTo());
@@ -865,11 +927,22 @@ public final class MarketService {
 		saveState();
 	}
 
-	/** The market bot sells into a player's buy order: the items are created, the escrow leaves the economy. */
+	/** The market bot sells into a player's buy order: requires opt-in and fair markprice range. */
 	public boolean botFill(BuyOrder order, int count) {
 		long now = System.currentTimeMillis();
 		if (order.state() != BuyOrder.State.OPEN || order.expired(now) || count <= 0 || count > order.remaining()
 				|| order.owner().equals(PriceBook.BOT)) {
+			return false;
+		}
+		if (!allowBotTrades(order.owner()) || !priceList.contains(order.itemId())) {
+			return false;
+		}
+		OptionalLong ref = reference(order.itemId());
+		if (ref.isEmpty() || !BotPolicy.isFairOrderPrice(order.unitPrice(), ref.getAsLong(),
+				config.get(MarketSettings.BOT_BUY_FACTOR), config.get(MarketSettings.BOT_SELL_FACTOR), config.get(MarketSettings.PRICE_BAND))) {
+			return false;
+		}
+		if (ledger.stockLeft(order.itemId(), now, config.get(MarketSettings.BOT_DAILY_STOCK)) < count) {
 			return false;
 		}
 		Optional<Item> item = MarketItems.byId(order.itemId());

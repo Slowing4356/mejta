@@ -1,6 +1,5 @@
 package com.mejta.mejtaqol.warp;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -26,8 +25,6 @@ import net.minecraft.world.item.Items;
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
-import com.mejta.mejtacore.api.menu.MenuIcons;
-import com.mejta.mejtacore.api.menu.PagedMenu;
 import com.mejta.mejtacore.api.storage.DataStore;
 import com.mejta.mejtaqol.MejtaQoL;
 import com.mejta.mejtaqol.QolPermissions;
@@ -40,7 +37,7 @@ import com.mejta.mejtaqol.util.Cmds;
 import com.mejta.mejtaqol.util.Msg;
 import com.mejta.mejtaqol.util.Names;
 
-/** {@code /warp}, {@code /warps}, {@code /setwarp} and {@code /delwarp}. The warps live in the data store under {@code warps}. */
+/** {@code /warp}, {@code /warps}, {@code /biomes}, {@code /setwarp} and {@code /delwarp}. The warps live in the data store under {@code warps}. */
 public final class WarpCommands {
 	private static final String KEY = "warps";
 
@@ -66,16 +63,25 @@ public final class WarpCommands {
 		String id = MejtaQoL.ID;
 		MejtaCoreAPI.registerRootCommand(id, "warp", (root, ctx) -> root
 				.requires(Cmds.available(Features.WARP))
-				.executes(c -> list(c.getSource().getPlayerOrException()))
+				.executes(c -> list(c.getSource().getPlayerOrException(), "all"))
 				.then(Commands.argument("name", StringArgumentType.word()).suggests(WarpCommands::suggest)
 						.executes(c -> warp(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
 		MejtaCoreAPI.registerRootCommand(id, "warps", (root, ctx) -> root
 				.requires(Cmds.available(Features.WARP))
-				.executes(c -> list(c.getSource().getPlayerOrException())));
+				.executes(c -> list(c.getSource().getPlayerOrException(), "all"))
+				.then(Commands.argument("category", StringArgumentType.word()).suggests(WarpCommands::suggestFilterCategories)
+						.executes(c -> list(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "category")))));
+		MejtaCoreAPI.registerRootCommand(id, "biomes", (root, ctx) -> root
+				.requires(Cmds.available(Features.WARP))
+				.executes(c -> list(c.getSource().getPlayerOrException(), "biomes")));
 		MejtaCoreAPI.registerRootCommand(id, "setwarp", (root, ctx) -> root
 				.requires(Cmds.available(QolSettings.WARPS_ENABLED, QolPermissions.WARPS_MANAGE))
 				.then(Commands.argument("name", StringArgumentType.word()).suggests(WarpCommands::suggest)
-						.executes(c -> set(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")))));
+						.executes(c -> set(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name"), WarpBook.DEFAULT_CATEGORY))
+						.then(Commands.argument("category", StringArgumentType.word()).suggests(WarpCommands::suggestCategories)
+								.executes(c -> set(c.getSource().getPlayerOrException(),
+										StringArgumentType.getString(c, "name"),
+										StringArgumentType.getString(c, "category"))))));
 		MejtaCoreAPI.registerRootCommand(id, "delwarp", (root, ctx) -> root
 				.requires(Cmds.available(QolSettings.WARPS_ENABLED, QolPermissions.WARPS_MANAGE))
 				.then(Commands.argument("name", StringArgumentType.word()).suggests(WarpCommands::suggest)
@@ -94,29 +100,42 @@ public final class WarpCommands {
 						.orElseGet(() -> Teleports.Result.fail("The warp " + key + " was deleted."))) ? 1 : 0;
 	}
 
-	/**
-	 * Creates or moves a warp at the player's position. The item in their main hand (if any) becomes its
-	 * icon in the {@code /warps} menu.
-	 */
 	public static int set(ServerPlayer player, String rawName) {
+		return set(player, rawName, WarpBook.DEFAULT_CATEGORY);
+	}
+
+	/**
+	 * Creates or moves a warp at the player's position with an optional category. The item in their main
+	 * hand (if any) becomes its icon in the {@code /warps} menu.
+	 */
+	public static int set(ServerPlayer player, String rawName, String rawCategory) {
 		Optional<String> name = Names.normalize(rawName);
 		if (name.isEmpty()) {
 			player.sendSystemMessage(Msg.error("Warp names use letters, digits, _ and - (at most 16)."));
+			return 0;
+		}
+		Optional<String> category = WarpBook.normalizeCategory(
+				rawCategory == null || rawCategory.isBlank() ? WarpBook.DEFAULT_CATEGORY : rawCategory);
+		if (category.isEmpty()) {
+			player.sendSystemMessage(Msg.error("Unknown category '" + rawCategory + "'. Valid categories: "
+					+ String.join(", ", WarpBook.CATEGORIES) + "."));
 			return 0;
 		}
 		ItemStack held = player.getMainHandItem();
 		String icon = held.isEmpty() ? WarpBook.DEFAULT_ICON : BuiltInRegistries.ITEM.getKey(held.getItem()).toString();
 		boolean existed = book.get(name.get()).isPresent();
 		Location here = Locations.of(player);
-		book.set(name.get(), here, icon, player.getGameProfile().name());
+		book.set(name.get(), here, icon, player.getGameProfile().name(), category.get());
 		save();
 		MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaQoL.ID, existed ? "warps.move" : "warps.create")
 				.actor(MejtaCoreAPI.actor(player))
 				.target(name.get())
 				.outcome(AuditOutcome.SUCCESS)
+				.detail("category", category.get())
 				.detail("location", here.describe())
 				.build());
-		player.sendSystemMessage(Msg.success((existed ? "Moved warp " : "Created warp ") + name.get() + " at " + here.describe() + "."));
+		player.sendSystemMessage(Msg.success((existed ? "Moved warp " : "Created warp ") + name.get()
+				+ " [" + category.get() + "] at " + here.describe() + "."));
 		return 1;
 	}
 
@@ -137,40 +156,32 @@ public final class WarpCommands {
 		return 1;
 	}
 
-	private static int list(ServerPlayer player) {
-		List<WarpBook.Warp> warps = new ArrayList<>(book.all().values());
-		if (warps.isEmpty()) {
-			player.sendSystemMessage(Msg.info("There are no warps yet."));
+	private static int list(ServerPlayer player, String category) {
+		boolean all = category == null || category.isBlank() || category.trim().equalsIgnoreCase("all");
+		if (!all && WarpBook.normalizeCategory(category).isEmpty()) {
+			player.sendSystemMessage(Msg.error("Unknown category '" + category + "'. Valid categories: all, "
+					+ String.join(", ", WarpBook.CATEGORIES) + "."));
 			return 0;
 		}
+		List<WarpBook.Warp> warps = book.byCategory(category);
 		if (MejtaQoL.config().get(QolSettings.WARPS_MENU)) {
-			openMenu(player, warps);
-		} else {
-			MutableComponent line = Msg.highlight("Warps:");
-			for (WarpBook.Warp w : warps) {
-				line.append(Component.literal(" ")).append(Msg.button(w.name(), "/warp " + w.name(), ChatFormatting.AQUA));
+			if (book.size() == 0 && all) {
+				player.sendSystemMessage(Msg.info("There are no warps yet."));
+				return 0;
 			}
-			player.sendSystemMessage(line);
+			WarpsMenu.open(player, category);
+			return warps.size();
 		}
+		if (warps.isEmpty()) {
+			player.sendSystemMessage(Msg.info(all ? "There are no warps yet." : "There are no warps in category " + category + " yet."));
+			return 0;
+		}
+		MutableComponent line = Msg.highlight(all ? "Warps:" : "Warps (" + category + "):");
+		for (WarpBook.Warp w : warps) {
+			line.append(Component.literal(" ")).append(Msg.button(w.name(), "/warp " + w.name(), ChatFormatting.AQUA));
+		}
+		player.sendSystemMessage(line);
 		return warps.size();
-	}
-
-	private static void openMenu(ServerPlayer player, List<WarpBook.Warp> warps) {
-		PagedMenu.<WarpBook.Warp>builder(Component.literal("Warps (" + warps.size() + ")"), () -> new ArrayList<>(book.all().values()))
-				.rows(Math.max(2, Math.min(6, (warps.size() + 8) / 9 + 1)))
-				.entry(w -> MenuIcons.of(icon(w.icon()), Component.literal(w.name()).withStyle(ChatFormatting.AQUA),
-						MenuIcons.line(w.location().describe()),
-						Component.empty(),
-						Component.literal("Click: teleport").withStyle(ChatFormatting.YELLOW)),
-						(w, click) -> {
-							click.menu().close();
-							warp(click.player(), w.name());
-						})
-				.empty(() -> MenuIcons.of(Items.ENDER_PEARL, Component.literal("No warps").withStyle(ChatFormatting.GRAY)))
-				.info(() -> MenuIcons.of(Items.BOOK, Component.literal("Warps").withStyle(ChatFormatting.GOLD),
-						MenuIcons.line("Click a warp to go there"), MenuIcons.line("Or use /warp <name>")))
-				.validWhile(p -> Cmds.available(Features.WARP).test(p.createCommandSourceStack()))
-				.open(player);
 	}
 
 	static Item icon(String id) {
@@ -184,6 +195,29 @@ public final class WarpCommands {
 		for (String name : book.all().keySet()) {
 			if (name.startsWith(typed)) {
 				b.suggest(name);
+			}
+		}
+		return b.buildFuture();
+	}
+
+	private static CompletableFuture<Suggestions> suggestCategories(CommandContext<CommandSourceStack> c, SuggestionsBuilder b) {
+		String typed = b.getRemaining().toLowerCase(Locale.ROOT);
+		for (String cat : WarpBook.CATEGORIES) {
+			if (cat.startsWith(typed)) {
+				b.suggest(cat);
+			}
+		}
+		return b.buildFuture();
+	}
+
+	private static CompletableFuture<Suggestions> suggestFilterCategories(CommandContext<CommandSourceStack> c, SuggestionsBuilder b) {
+		String typed = b.getRemaining().toLowerCase(Locale.ROOT);
+		if ("all".startsWith(typed)) {
+			b.suggest("all");
+		}
+		for (String cat : WarpBook.CATEGORIES) {
+			if (cat.startsWith(typed)) {
+				b.suggest(cat);
 			}
 		}
 		return b.buildFuture();

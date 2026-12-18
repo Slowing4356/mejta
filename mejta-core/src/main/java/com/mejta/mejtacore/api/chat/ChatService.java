@@ -35,4 +35,13 @@ public interface ChatService {
 
 	/** Builds the leave message for {@code player}, or empty if custom leave messages are disabled. */
 	Optional<Component> leaveMessage(ServerPlayer player);
+
+	/** Stored unlockable chat tag/title for {@code player}, if any. @since API version 11 */
+	default Optional<String> chatTag(UUID player) {
+		return Optional.empty();
+	}
+
+	/** Sets or clears ({@code null} / blank) a player's active chat tag/title. @since API version 11 */
+	default void setChatTag(MinecraftServer server, UUID player, String tag) {
+	}
 }

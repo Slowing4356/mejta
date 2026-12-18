@@ -1,0 +1,24 @@
+{
+	"schemaVersion": 1,
+	"id": "mejtacosmetics",
+	"version": "${version}",
+	"name": "MejtaCosmetics",
+	"description": "Unlockable chat tags and vanish-aware visual particle cosmetics (arrow trails, elytra trails, join fireworks, and death bursts) for MejtaCore.",
+	"authors": [
+		"Mejta"
+	],
+	"license": "All-Rights-Reserved",
+	"environment": "*",
+	"entrypoints": {
+		"mejtacore": [
+			"com.mejta.mejtacosmetics.MejtaCosmetics"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.1.2",
+		"java": ">=25",
+		"fabric-api": "*",
+		"mejtacore": ">=2.2.0 <3.0.0"
+	}
+}

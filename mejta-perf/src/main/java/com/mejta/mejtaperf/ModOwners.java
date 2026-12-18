@@ -13,6 +13,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 
+import com.mejta.mejtaperf.profiler.Attribution;
+
 /**
  * Finds the mod a class was loaded from by comparing the class's code source with each mod's files. Mods
  * nested inside another mod's jar are not found this way; {@code Attribution} then falls back to the package
@@ -61,7 +63,7 @@ final class ModOwners implements Function<String, String> {
 			Path path = Path.of(source.getLocation().toURI()).toAbsolutePath().normalize();
 			for (Root root : roots) {
 				if (path.startsWith(root.path())) {
-					return root.modId();
+					return Attribution.canonicalOwner(root.modId());
 				}
 			}
 		} catch (Throwable t) {

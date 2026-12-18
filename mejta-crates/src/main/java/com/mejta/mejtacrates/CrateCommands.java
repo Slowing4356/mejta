@@ -267,6 +267,9 @@ public final class CrateCommands {
 				.then(Commands.literal("info").then(crateArgument().executes(c -> info(c.getSource(), crate(c)))))
 				.then(Commands.literal("reload").executes(c -> {
 					MejtaCrates.service().store().load();
+					if (MejtaCrates.holograms() != null) {
+						MejtaCrates.holograms().respawnAll();
+					}
 					int n = MejtaCrates.service().store().crates().size();
 					c.getSource().sendSuccess(() -> Component.literal("Reloaded " + n + " crate(s) and the crate blocks from disk."), true);
 					return n;
@@ -416,17 +419,25 @@ public final class CrateCommands {
 							Crate crate = crate(c);
 							BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
 							ServerLevel level = c.getSource().getLevel();
-							MejtaCrates.service().store().putBlock(new CrateStore.CrateBlock(dimension(level), pos.getX(), pos.getY(), pos.getZ(), crate.id()));
+							CrateStore.CrateBlock block = new CrateStore.CrateBlock(dimension(level), pos.getX(), pos.getY(), pos.getZ(), crate.id());
+							MejtaCrates.service().store().putBlock(block);
 							CrateEditor.save(MejtaCoreAPI.actor(c.getSource()), reply(c), crate,
 									"the block at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " in " + dimension(level) + " is now this crate");
+							if (MejtaCrates.holograms() != null) {
+								MejtaCrates.holograms().onBlockSet(block);
+							}
 							return 1;
 						}))))
 						.then(Commands.literal("remove").then(Commands.argument("pos", BlockPosArgument.blockPos()).executes(c -> {
 							BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
-							boolean removed = MejtaCrates.service().store().removeBlock(dimension(c.getSource().getLevel()), pos.getX(), pos.getY(), pos.getZ());
+							String dim = dimension(c.getSource().getLevel());
+							boolean removed = MejtaCrates.service().store().removeBlock(dim, pos.getX(), pos.getY(), pos.getZ());
 							if (!removed) {
 								c.getSource().sendFailure(Component.literal("That block is not a crate."));
 								return 0;
+							}
+							if (MejtaCrates.holograms() != null) {
+								MejtaCrates.holograms().onBlockRemoved(dim, pos.getX(), pos.getY(), pos.getZ());
 							}
 							c.getSource().sendSuccess(() -> Component.literal("That block is no longer a crate."), true);
 							return 1;

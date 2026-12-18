@@ -3,6 +3,9 @@ package com.mejta.mejtasmp;
 import java.nio.file.Path;
 import java.util.UUID;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+
 import org.slf4j.Logger;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
@@ -33,6 +36,7 @@ import com.mejta.mejtasmp.scoreboard.TabHeaderFooter;
 import com.mejta.mejtasmp.stats.StatBook;
 import com.mejta.mejtasmp.util.ScopedDataStore;
 import com.mejta.mejtasmp.world.Dimensions;
+import com.mejta.mejtasmp.world.RestartCountdown;
 import com.mejta.mejtasmp.world.WorldRules;
 import com.mejta.mejtasmp.xaero.XaeroControl;
 import com.mejta.mejtasmp.xp.XpClumps;
@@ -124,7 +128,39 @@ public final class MejtaSMP implements MejtaAddon {
 														+ ", radar.mobs=" + perms.radarMobs() + ", radar.all=" + perms.radarAll()
 														+ ", cavemode=" + perms.caveMode()).withStyle(ChatFormatting.GRAY));
 												return 1;
-											}))));
+											})))
+							.then(Commands.literal("restart")
+									.requires(MejtaCoreAPI.requires(SmpPermissions.ADMIN))
+									.then(Commands.literal("cancel")
+											.executes(c -> {
+												if (RestartCountdown.cancel(c.getSource().getServer(), c.getSource().getTextName())) {
+													c.getSource().sendSystemMessage(Component.literal("Server restart countdown cancelled.")
+															.withStyle(ChatFormatting.GREEN));
+													return 1;
+												}
+												c.getSource().sendSystemMessage(Component.literal("No server restart countdown is active.")
+														.withStyle(ChatFormatting.YELLOW));
+												return 0;
+											}))
+									.then(Commands.argument("seconds", IntegerArgumentType.integer(1, 86_400))
+											.executes(c -> {
+												int seconds = IntegerArgumentType.getInteger(c, "seconds");
+												RestartCountdown.start(c.getSource().getServer(), seconds, "", c.getSource().getTextName());
+												c.getSource().sendSystemMessage(Component.literal("Server restart scheduled in "
+														+ RestartCountdown.formatDuration(seconds) + ".")
+														.withStyle(ChatFormatting.GOLD));
+												return 1;
+											})
+											.then(Commands.argument("reason", StringArgumentType.greedyString())
+													.executes(c -> {
+														int seconds = IntegerArgumentType.getInteger(c, "seconds");
+														String reason = StringArgumentType.getString(c, "reason");
+														RestartCountdown.start(c.getSource().getServer(), seconds, reason, c.getSource().getTextName());
+														c.getSource().sendSystemMessage(Component.literal("Server restart scheduled in "
+																+ RestartCountdown.formatDuration(seconds) + " (" + reason.trim() + ").")
+																.withStyle(ChatFormatting.GOLD));
+														return 1;
+													})))));
 					config.addChangeListener(MejtaSMP::settingsChanged);
 					registerEvents();
 					log.info("MejtaSMP initialized");
@@ -142,6 +178,8 @@ public final class MejtaSMP implements MejtaAddon {
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
 			server = null;
+			RestartCountdown.reset();
+			AfkProtection.reset();
 			scoreboards.clear();
 			scoreboards.book().clear();
 			antiAlt.reset();
@@ -172,13 +210,18 @@ public final class MejtaSMP implements MejtaAddon {
 					ServerPlayer live = srv.getPlayerList().getPlayer(uuid);
 					if (live != null) {
 						XaeroControl.apply(live, config);
+						if (MejtaCoreAPI.status().isAfk(uuid)) {
+							AfkProtection.refreshTabList(live);
+						}
 						TabHeaderFooter.updatePlayer(live, srv, config);
 					}
 				});
 			}
 		});
+		MejtaCoreAPI.status().addAfkListener((player, afk, cause) -> AfkProtection.onAfkChange(player, afk, config));
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
 			ServerPlayer player = handler.player;
+			AfkProtection.onLeave(player);
 			antiAlt.onLeave(player.getUUID());
 			Dimensions.forget(player.getUUID());
 			scoreboards.onLeave(player);
@@ -202,6 +245,7 @@ public final class MejtaSMP implements MejtaAddon {
 		if (s != null) {
 			s.execute(() -> {
 				WorldRules.apply(s, config);
+				AfkProtection.onSettingsChanged(s, config);
 				scoreboards.applyTabList(s);
 				scoreboards.update(s);
 				XaeroControl.applyAll(s, config);

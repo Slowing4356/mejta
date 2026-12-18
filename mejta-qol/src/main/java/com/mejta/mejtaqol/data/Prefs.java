@@ -1,16 +1,21 @@
 package com.mejta.mejtaqol.data;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import com.mejta.mejtacore.api.storage.DataStore;
 
-/** Per-player preferences ({@code prefs/<uuid>}): teleport requests, glow, custom death message, and particle trail. */
+/** Per-player preferences ({@code prefs/<uuid>}): teleport requests, glow, custom death message, particle trail, and claimed playtime milestones. */
 public final class Prefs {
 	private static final String FOLDER = "prefs";
 
@@ -85,6 +90,57 @@ public final class Prefs {
 			d.addProperty("trail", trailId);
 		}
 		store.write(DataStore.playerKey(FOLDER, player), d);
+	}
+
+	public Set<String> claimedMilestones(UUID player) {
+		JsonObject d = doc(player);
+		JsonElement el = d.get("claimed_milestones");
+		if (el == null || !el.isJsonArray()) {
+			return Set.of();
+		}
+		Set<String> ids = new LinkedHashSet<>();
+		for (JsonElement item : el.getAsJsonArray()) {
+			if (item != null && item.isJsonPrimitive()) {
+				String s = item.getAsString().trim();
+				if (!s.isEmpty()) {
+					ids.add(s);
+				}
+			}
+		}
+		return Set.copyOf(ids);
+	}
+
+	public boolean hasClaimedMilestone(UUID player, String milestoneId) {
+		if (milestoneId == null || milestoneId.isBlank()) {
+			return false;
+		}
+		return claimedMilestones(player).contains(milestoneId.trim());
+	}
+
+	public boolean addClaimedMilestone(UUID player, String milestoneId) {
+		if (milestoneId == null || milestoneId.isBlank()) {
+			return false;
+		}
+		String clean = milestoneId.trim();
+		JsonObject d = doc(player);
+		Set<String> ids = new LinkedHashSet<>(claimedMilestones(player));
+		if (!ids.add(clean)) {
+			return false;
+		}
+		JsonArray arr = new JsonArray();
+		for (String id : ids) {
+			arr.add(id);
+		}
+		d.add("claimed_milestones", arr);
+		store.write(DataStore.playerKey(FOLDER, player), d);
+		return true;
+	}
+
+	public void clearClaimedMilestones(UUID player) {
+		JsonObject d = doc(player);
+		if (d.remove("claimed_milestones") != null) {
+			store.write(DataStore.playerKey(FOLDER, player), d);
+		}
 	}
 
 	public void forget(UUID player) {

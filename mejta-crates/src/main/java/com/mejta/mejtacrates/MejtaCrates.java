@@ -27,6 +27,7 @@ import com.mejta.mejtacrates.data.Crate;
 import com.mejta.mejtacrates.data.CrateStore;
 import com.mejta.mejtacrates.data.Reward;
 import com.mejta.mejtacrates.util.ItemJson;
+import com.mejta.mejtacrates.world.CrateHolograms;
 
 /**
  * MejtaCrates entrypoint. Registers the addon with MejtaCore (settings, permissions, commands), then wires
@@ -40,6 +41,7 @@ public final class MejtaCrates implements MejtaAddon {
 	private static volatile CrateService service;
 	private static volatile ClaimService claimService;
 	private static volatile KeyAllScheduler keyAllScheduler;
+	private static volatile CrateHolograms holograms;
 
 	@Override
 	public void registerAddons(AddonRegistrar registrar) {
@@ -59,6 +61,7 @@ public final class MejtaCrates implements MejtaAddon {
 					service = new CrateService(store, config, log);
 					claimService = new ClaimService(store.raw(), service, config, log);
 					keyAllScheduler = new KeyAllScheduler(service, config, log);
+					holograms = new CrateHolograms(store, config, log);
 					CrateCommands.register();
 					MejtaCoreAPI.registerServerCommands(ID, (root, buildContext) -> root
 							.then(Commands.literal("status")
@@ -74,9 +77,11 @@ public final class MejtaCrates implements MejtaAddon {
 					ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 						createExample(server);
 						keyAllScheduler.start(server);
+						holograms.start(server);
 					});
 					ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
 						keyAllScheduler.stop();
+						holograms.stop();
 						service.stopAll();
 					});
 					ServerPlayerEvents.JOIN.register(player -> service.onJoin(player));
@@ -133,6 +138,10 @@ public final class MejtaCrates implements MejtaAddon {
 
 	public static KeyAllScheduler keyAllScheduler() {
 		return keyAllScheduler;
+	}
+
+	public static CrateHolograms holograms() {
+		return holograms;
 	}
 
 	/** {@code null} before initialization or if MejtaCrates failed: hooks then change nothing. */

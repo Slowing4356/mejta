@@ -42,6 +42,7 @@ import com.mejta.mejtasmp.drops.Piles;
 import com.mejta.mejtasmp.mixin.ItemEntityAccessor;
 import com.mejta.mejtasmp.stats.Stat;
 import com.mejta.mejtasmp.world.Dimensions;
+import com.mejta.mejtasmp.world.RestartCountdown;
 import com.mejta.mejtasmp.world.WorldRules;
 import com.mejta.mejtasmp.xp.XpClumps;
 
@@ -71,7 +72,9 @@ public class MejtaSmpGameTest {
 			closedPortalsAndGameRules(helper, level, config, a);
 			afkProtection(helper, level, a, b);
 			statsAndTabList(helper, level, config, a, b);
+			restartCountdown(helper, level.getServer());
 		} finally {
+			RestartCountdown.reset();
 			config.set(SmpSettings.NETHER_OPEN, true);
 			config.set(SmpSettings.TAB_SCORE, SmpSettings.TabScore.NONE);
 			MejtaCoreAPI.status().setAfk(b, false);
@@ -218,10 +221,14 @@ public class MejtaSmpGameTest {
 		helper.assertValueEqual(server.getGameRules().get(GameRules.LOCATOR_BAR), false, Component.literal("the locator bar is hidden"));
 	}
 
-	// ---------------------------------------------------------------- AFK, stats
+	// ---------------------------------------------------------------- AFK, stats, restart
 
 	private static void afkProtection(GameTestHelper helper, ServerLevel level, FakePlayer a, FakePlayer b) {
 		MejtaCoreAPI.status().setAfk(b, true);
+		helper.assertTrue(b.isShiftKeyDown(), Component.literal("AFK auto-pose sets crouch on idle player"));
+		Component afkTab = b.getTabListDisplayName();
+		helper.assertTrue(afkTab != null && afkTab.getString().endsWith("[AFK]"),
+				Component.literal("AFK player gets [AFK] tab label: " + afkTab));
 		helper.assertTrue(!ServerLivingEntityEvents.ALLOW_DAMAGE.invoker().allowDamage(b, level.damageSources().playerAttack(a), 4),
 				Component.literal("an AFK player cannot be hurt by a player"));
 		helper.assertTrue(ServerLivingEntityEvents.ALLOW_DAMAGE.invoker().allowDamage(b, level.damageSources().fall(), 4),
@@ -232,6 +239,10 @@ public class MejtaSmpGameTest {
 		ServerLivingEntityEvents.AFTER_DEATH.invoker().afterDeath(a, level.damageSources().generic());
 		ServerLivingEntityEvents.AFTER_DEATH.invoker().afterDeath(b, level.damageSources().generic());
 		MejtaCoreAPI.status().setAfk(b, false);
+		helper.assertTrue(!b.isShiftKeyDown(), Component.literal("returning active clears AFK auto-pose"));
+		Component activeTab = b.getTabListDisplayName();
+		helper.assertTrue(activeTab == null || !activeTab.getString().endsWith("[AFK]"),
+				Component.literal("returning active clears [AFK] tab label"));
 	}
 
 	private static void statsAndTabList(GameTestHelper helper, ServerLevel level, ConfigHandle config, FakePlayer a, FakePlayer b) {
@@ -256,6 +267,18 @@ public class MejtaSmpGameTest {
 		config.set(SmpSettings.TAB_SCORE, SmpSettings.TabScore.NONE);
 		MejtaSMP.scoreboards().applyTabList(level.getServer());
 		helper.assertTrue(level.getServer().getScoreboard().getObjective("mejtasmp_tab") == null, Component.literal("and removed again"));
+	}
+
+	private static void restartCountdown(GameTestHelper helper, MinecraftServer server) {
+		RestartCountdown.start(server, 90, "Applying updates", "gametest");
+		helper.assertTrue(RestartCountdown.isActive(), Component.literal("restart countdown is active"));
+		helper.assertTrue(MejtaCoreAPI.bossBars().isActive(RestartCountdown.BOSS_BAR_ID),
+				Component.literal("restart boss bar is shown"));
+		helper.assertTrue(RestartCountdown.cancel(server, "gametest"),
+				Component.literal("restart countdown cancels cleanly"));
+		helper.assertTrue(!RestartCountdown.isActive(), Component.literal("restart countdown is no longer active"));
+		helper.assertTrue(!MejtaCoreAPI.bossBars().isActive(RestartCountdown.BOSS_BAR_ID),
+				Component.literal("restart boss bar is removed after cancel"));
 	}
 
 	// ---------------------------------------------------------------- helpers

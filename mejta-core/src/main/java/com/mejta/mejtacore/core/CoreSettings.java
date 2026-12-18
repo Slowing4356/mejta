@@ -66,9 +66,9 @@ public final class CoreSettings {
 	// Chat Formatting & Join/Leave (v2.0)
 	public static final Setting<Boolean> CHAT_FORMATTING_ENABLED = Setting.bool("chat.formatting.enabled", true)
 			.describedAs("Format player chat with rank prefixes, hover tooltips (rank + playtime), and permission-gated colors/hex/gradients");
-	public static final Setting<String> CHAT_FORMAT = Setting.string("chat.format", "{prefix}{name}&7: &f{message}")
+	public static final Setting<String> CHAT_FORMAT = Setting.string("chat.format", "{prefix}{tag}{name}&7: &f{message}")
 			.validatedBy(text -> !text.isEmpty() && text.length() <= 200 && text.indexOf('\n') < 0)
-			.describedAs("Chat line template: placeholders {prefix}, {name}, {message}; supports &, &#RRGGBB and <gradient:...>");
+			.describedAs("Chat line template: placeholders {prefix}, {tag}, {name}, {message}; supports &, &#RRGGBB and <gradient:...>");
 	public static final Setting<Boolean> CHAT_HOVER_TOOLTIP = Setting.bool("chat.hover_tooltip", true)
 			.describedAs("Show a hover tooltip with rank and playtime on player names in chat");
 	public static final Setting<Boolean> CHAT_JOIN_LEAVE_ENABLED = Setting.bool("chat.join_leave.enabled", true)

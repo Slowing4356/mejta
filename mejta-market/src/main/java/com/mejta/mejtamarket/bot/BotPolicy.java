@@ -1,5 +1,6 @@
 package com.mejta.mejtamarket.bot;
 
+import java.math.BigInteger;
 import java.util.random.RandomGenerator;
 
 /**
@@ -8,6 +9,10 @@ import java.util.random.RandomGenerator;
  * <p><b>No arbitrage.</b> The bot buys at {@code reference * buyFactor} or less (rounded down) and sells at
  * {@code reference * sellFactor} or more (rounded up), with {@code buyFactor < 1 < sellFactor}. Buying from
  * the bot and selling back always loses at least the spread, plus the sales tax on the player's side.
+ *
+ * <p><b>Fair markprice bands.</b> The bot only buys a player's listing when its unit price is within
+ * {@code [floor(ref * 0.5), buyPrice]}, and only fills a player's buy order when its unit price is within
+ * {@code [sellPrice, ceil(ref * band)]}.
  */
 public final class BotPolicy {
 	public enum Action {
@@ -38,15 +43,69 @@ public final class BotPolicy {
 		return (double) (maxPlayers - online) / (maxPlayers - fullPlayers);
 	}
 
+	/** Lowest fair unit price the bot accepts when buying a listing: {@code floor(reference * 0.5)}. */
+	public static long minFairBuyPrice(long reference) {
+		if (reference <= 0) {
+			return 0;
+		}
+		return Math.max(0L, (long) Math.floor(reference * 0.5));
+	}
+
 	/** Highest unit price the bot pays; at least 1 below what it sells for. */
 	public static long buyPrice(long reference, double buyFactor) {
+		if (reference <= 0) {
+			return 0;
+		}
 		return Math.max(0, (long) Math.floor(reference * Math.min(buyFactor, 0.99)));
 	}
 
 	/** Lowest unit price the bot sells for; always above what it pays. */
 	public static long sellPrice(long reference, double buyFactor, double sellFactor) {
+		if (reference <= 0) {
+			return 1;
+		}
 		long sell = (long) Math.ceil(reference * Math.max(sellFactor, 1.01));
 		return Math.max(sell, buyPrice(reference, buyFactor) + 1);
+	}
+
+	/** Highest fair unit price the bot accepts when filling a player's buy order: {@code ceil(reference * band)}. */
+	public static long maxFairOrderPrice(long reference, double band) {
+		if (reference <= 0) {
+			return 0;
+		}
+		return Math.max(1L, (long) Math.ceil(reference * Math.max(1.0, band)));
+	}
+
+	/**
+	 * Whether a listing of {@code count} items for {@code totalPrice} is strictly within the fair markprice
+	 * range {@code [floor(ref * 0.5), buyPrice]} per item.
+	 */
+	public static boolean isFairListingPrice(long totalPrice, int count, long reference, double buyFactor) {
+		if (totalPrice <= 0 || count <= 0 || reference <= 0) {
+			return false;
+		}
+		long min = minFairBuyPrice(reference);
+		long max = buyPrice(reference, buyFactor);
+		if (max <= 0 || min > max) {
+			return false;
+		}
+		BigInteger total = BigInteger.valueOf(totalPrice);
+		BigInteger minTotal = BigInteger.valueOf(min).multiply(BigInteger.valueOf(count));
+		BigInteger maxTotal = BigInteger.valueOf(max).multiply(BigInteger.valueOf(count));
+		return total.compareTo(minTotal) >= 0 && total.compareTo(maxTotal) <= 0;
+	}
+
+	/**
+	 * Whether a player buy order's {@code unitPrice} is strictly within the fair markprice range
+	 * {@code [sellPrice, ceil(ref * band)]}.
+	 */
+	public static boolean isFairOrderPrice(long unitPrice, long reference, double buyFactor, double sellFactor, double band) {
+		if (unitPrice <= 0 || reference <= 0) {
+			return false;
+		}
+		long min = sellPrice(reference, buyFactor, sellFactor);
+		long max = maxFairOrderPrice(reference, band);
+		return min <= max && unitPrice >= min && unitPrice <= max && buyPrice(reference, buyFactor) < min;
 	}
 
 	/** Minutes until the next action: uniformly between the two limits (in either order). */

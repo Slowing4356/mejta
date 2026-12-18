@@ -11,8 +11,10 @@ public final class Categories {
 	public enum Category {
 		ALL("All items", "minecraft:chest"),
 		BLOCKS("Blocks", "minecraft:bricks"),
+		DECOR("Decor and lighting", "minecraft:lantern"),
 		ORES("Ores and minerals", "minecraft:diamond"),
-		FARMING("Farming and food", "minecraft:wheat"),
+		FOOD_AND_COOKING("Food and cooking", "minecraft:cooked_beef"),
+		FARMING("Farming", "minecraft:wheat_seeds"),
 		MOB_DROPS("Mob drops", "minecraft:bone"),
 		TOOLS("Tools and weapons", "minecraft:iron_pickaxe"),
 		ARMOR("Armour", "minecraft:iron_chestplate"),
@@ -67,8 +69,13 @@ public final class Categories {
 	private static final Set<String> MOB_WORDS = Set.of("bone", "rotten_flesh", "string", "spider_eye", "gunpowder", "ender_pearl", "blaze_rod",
 			"blaze_powder", "slime_ball", "ghast_tear", "phantom_membrane", "leather", "feather", "ink_sac", "magma_cream", "shulker_shell",
 			"rabbit_hide", "breeze_rod", "armadillo_scute", "turtle_scute", "prismarine_shard", "prismarine_crystals", "nether_star", "head", "skull");
-	private static final Set<String> FARM_WORDS = Set.of("seeds", "wheat", "sugar_cane", "bamboo", "cactus", "melon", "pumpkin", "carrot",
-			"potato", "beetroot", "cocoa", "nether_wart", "kelp", "sapling", "egg", "bone_meal", "sweet_berries", "glow_berries", "honey");
+	private static final Set<String> FOOD_AND_CROP_WORDS = Set.of("wheat", "carrot", "potato", "beetroot", "melon", "pumpkin", "cocoa",
+			"sweet_berries", "glow_berries", "honey", "egg", "kelp", "apple", "bread", "stew", "soup", "pie", "cake", "cookie", "milk", "sugar");
+	private static final Set<String> FARM_WORDS = Set.of("seeds", "sugar_cane", "bamboo", "cactus", "nether_wart", "sapling", "bone_meal", "hay_block");
+	private static final Set<String> DECOR_WORDS = Set.of("lantern", "torch", "candle", "lamp", "glowstone", "sea_lantern", "shroomlight",
+			"end_rod", "jack_o_lantern", "campfire", "banner", "carpet", "painting", "item_frame", "flower_pot", "armor_stand", "chain",
+			"bell", "bed", "flower", "tulip", "daisy", "orchid", "poppy", "dandelion", "cornflower", "allium", "lily", "rose", "azalea",
+			"peony", "lilac", "sunflower", "blossom", "coral", "hanging_sign", "sign");
 	private static final Set<String> MAGIC_WORDS = Set.of("potion", "enchanted_book", "experience_bottle", "brewing", "glistering", "fermented",
 			"dragon_breath", "totem", "book");
 
@@ -77,9 +84,16 @@ public final class Categories {
 
 	/** The one category an item is listed under (never {@link Category#ALL}). */
 	public static Category of(ItemFacts item) {
+		String ns = namespace(item.id());
 		String path = path(item.id());
 		if (path.endsWith("_spawn_egg")) {
 			return Category.OTHER;
+		}
+		if ("farmersdelight".equals(ns)) {
+			return Category.FOOD_AND_COOKING;
+		}
+		if (ns.startsWith("mcw")) {
+			return Category.DECOR;
 		}
 		if (item.armor()) {
 			return Category.ARMOR;
@@ -93,11 +107,17 @@ public final class Categories {
 		if (containsAny(path, REDSTONE_WORDS)) {
 			return Category.REDSTONE;
 		}
-		if (item.food() || containsAny(path, FARM_WORDS)) {
+		if (item.food() || (!path.contains("seeds") && containsAny(path, FOOD_AND_CROP_WORDS))) {
+			return Category.FOOD_AND_COOKING;
+		}
+		if (containsAny(path, FARM_WORDS)) {
 			return Category.FARMING;
 		}
 		if (containsAny(path, MOB_WORDS)) {
 			return Category.MOB_DROPS;
+		}
+		if (containsAny(path, DECOR_WORDS)) {
+			return Category.DECOR;
 		}
 		if (containsAny(path, ORE_WORDS) && !(item.block() && !path.endsWith("_ore") && !path.endsWith("_block") && !path.equals("ancient_debris"))) {
 			return Category.ORES;
@@ -110,6 +130,11 @@ public final class Categories {
 
 	public static boolean matches(Category filter, ItemFacts item) {
 		return filter == Category.ALL || of(item) == filter;
+	}
+
+	private static String namespace(String id) {
+		int colon = id.indexOf(':');
+		return colon >= 0 ? id.substring(0, colon).toLowerCase(Locale.ROOT) : "minecraft";
 	}
 
 	private static String path(String id) {

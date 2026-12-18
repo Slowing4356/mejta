@@ -40,6 +40,7 @@ import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.metrics.Metrics;
 import com.mejta.mejtacore.api.notify.Notification;
 import com.mejta.mejtacore.api.notify.Severity;
+import com.mejta.mejtacore.api.storage.DataStore;
 import com.mejta.mejtadiscord.alerts.GrimAcBridge;
 import com.mejta.mejtadiscord.net.Bridge;
 import com.mejta.mejtadiscord.net.DiscordRestClient;
@@ -56,10 +57,10 @@ import com.mejta.mejtadiscord.text.Routing;
 import com.mejta.mejtadiscord.text.Sanitizer;
 
 /**
- * MejtaDiscord v2.0.0 entrypoint. Bridges MejtaCore notifications (MejtaAC) and GrimAC violations to
- * Discord webhooks, relays two-way chat with avatars/replies/attachments and server events, handles
- * Discord slash commands ({@code /players}, {@code /tps}, {@code /link}), and syncs Discord roles
- * and Server Boosters to MejtaCore ranks.
+ * MejtaDiscord v2.2.0 entrypoint. Bridges MejtaCore notifications (MejtaAC, crate wins, community
+ * quests) and GrimAC violations to Discord webhooks, relays two-way chat with avatars/replies/attachments
+ * and server lifecycle/crash notices, handles Discord slash commands ({@code /players}, {@code /tps},
+ * {@code /link}), and syncs Discord roles and Server Boosters to MejtaCore ranks.
  *
  * <p>Connections live from server start to server stop. With nothing configured it stays harmless.
  */
@@ -75,7 +76,8 @@ public final class MejtaDiscord implements MejtaAddon {
 			boolean chatToDiscord, String chatUsername, String chatAvatar, boolean joinLeave, boolean deaths, boolean advancements,
 			boolean chatToMinecraft, String minecraftFormat, int maxLength, int ratePerMinute, int globalPerMinute,
 			List<String> filteredWords, boolean slashCommandsEnabled, String applicationId, String chatChannelId,
-			RoleSyncService.SyncConfig syncConfig, GrimAcBridge.Config grimConfig) {
+			RoleSyncService.SyncConfig syncConfig, GrimAcBridge.Config grimConfig,
+			LifecycleBridge.Config lifecycleConfig, boolean eventsCrateWins, boolean eventsCommunityQuests) {
 	}
 
 	private static volatile ConfigHandle config;
@@ -90,6 +92,7 @@ public final class MejtaDiscord implements MejtaAddon {
 	private static volatile RoleSyncService roleSync;
 	private static volatile LinkCommands linkCommands;
 	private static volatile GrimAcBridge grimAcBridge;
+	private static volatile LifecycleBridge lifecycleBridge;
 	private static volatile Metrics.Registration linkedAccountsGauge;
 	/** Created with the bridge and shut down after it, so no HTTP client threads outlive a server run. */
 	private static volatile HttpClient http;
@@ -112,7 +115,8 @@ public final class MejtaDiscord implements MejtaAddon {
 					log = ctx.logger();
 					redactor = new Redactor();
 					snapshot = readSnapshot();
-					linkStore = new LinkStore(MejtaCoreAPI.dataStore(ID));
+					DataStore dataStore = MejtaCoreAPI.dataStore(ID);
+					linkStore = new LinkStore(dataStore);
 					int loadedLinks = linkStore.loadAll();
 					linkManager = new LinkManager(linkStore);
 					roleSync = new RoleSyncService(linkStore, () -> restClient, () -> {
@@ -131,6 +135,14 @@ public final class MejtaDiscord implements MejtaAddon {
 						Snapshot s = snapshot;
 						return b != null && s != null && s.enabled() && b.send(webhook, payload, important);
 					}, () -> server, log);
+					lifecycleBridge = new LifecycleBridge(dataStore, () -> {
+						Snapshot s = snapshot;
+						return s == null ? null : s.lifecycleConfig();
+					}, (webhook, payload, important) -> {
+						Bridge b = bridge;
+						Snapshot s = snapshot;
+						return b != null && s != null && s.enabled() && b.send(webhook, payload, important);
+					}, System::currentTimeMillis, log);
 					linkedAccountsGauge = MejtaCoreAPI.metrics().gauge(ID, "linked_accounts", () -> linkStore.count());
 
 					config.addChangeListener(MejtaDiscord::settingsChanged);
@@ -153,9 +165,17 @@ public final class MejtaDiscord implements MejtaAddon {
 								}
 							});
 						}
+						if (lifecycleBridge != null) {
+							srv.execute(() -> lifecycleBridge.updatePlayerCount(srv));
+						}
+					});
+					ServerPlayConnectionEvents.DISCONNECT.register((handler, srv) -> {
+						if (lifecycleBridge != null) {
+							srv.execute(() -> lifecycleBridge.updatePlayerCount(srv));
+						}
 					});
 					ServerLifecycleEvents.SERVER_STARTED.register(MejtaDiscord::serverStarted);
-					ServerLifecycleEvents.SERVER_STOPPING.register(s -> server = null);
+					ServerLifecycleEvents.SERVER_STOPPING.register(MejtaDiscord::serverStopping);
 					ServerLifecycleEvents.SERVER_STOPPED.register(s -> stopBridge());
 					log.info("MejtaDiscord initialized ({} linked account(s) loaded)", loadedLinks);
 				})
@@ -191,6 +211,16 @@ public final class MejtaDiscord implements MejtaAddon {
 		bridge = b;
 		String status = String.join("; ", b.statusLines());
 		log.info("MejtaDiscord: {}", status);
+		if (lifecycleBridge != null) {
+			lifecycleBridge.onServerStarted(started);
+		}
+	}
+
+	private static void serverStopping(MinecraftServer stopping) {
+		if (lifecycleBridge != null) {
+			lifecycleBridge.onServerStopping(stopping);
+		}
+		server = null;
 	}
 
 	private static void logStartupIntentRequirements(Bridge.Config cfg) {
@@ -261,6 +291,12 @@ public final class MejtaDiscord implements MejtaAddon {
 				c.get(DiscordSettings.GRIMAC_COOLDOWN_SECONDS),
 				c.get(DiscordSettings.NOTIFY_USERNAME),
 				c.get(DiscordSettings.NOTIFY_AVATAR));
+		LifecycleBridge.Config lifecycleCfg = new LifecycleBridge.Config(
+				c.get(DiscordSettings.LIFECYCLE_ENABLED),
+				c.get(DiscordSettings.LIFECYCLE_WEBHOOK),
+				c.get(DiscordSettings.LIFECYCLE_CRASH_DETECTION),
+				c.get(DiscordSettings.NOTIFY_USERNAME),
+				c.get(DiscordSettings.NOTIFY_AVATAR));
 		return new Snapshot(
 				c.get(DiscordSettings.ENABLED),
 				Routing.parse(c.get(DiscordSettings.NOTIFY_ROUTING)),
@@ -283,7 +319,10 @@ public final class MejtaDiscord implements MejtaAddon {
 				c.get(DiscordSettings.BOT_APPLICATION_ID),
 				c.get(DiscordSettings.CHAT_CHANNEL),
 				syncCfg,
-				grimCfg);
+				grimCfg,
+				lifecycleCfg,
+				c.get(DiscordSettings.EVENTS_CRATE_WINS),
+				c.get(DiscordSettings.EVENTS_COMMUNITY_QUESTS));
 	}
 
 	private static Bridge.Config bridgeConfig() {

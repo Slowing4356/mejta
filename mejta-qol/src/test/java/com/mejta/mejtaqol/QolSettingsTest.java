@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.JsonArray;
 import com.mejta.mejtacore.api.config.Setting;
 
 class QolSettingsTest {
@@ -21,7 +22,9 @@ class QolSettingsTest {
 			assertFalse(s.description().isBlank(), s.key());
 			assertFalse(s.isSecret(), s.key());
 		}
-		assertEquals(65, keys.size(), "a setting was added or removed: update the README's settings table");
+		assertEquals(70, keys.size(), "a setting was added or removed: update the README's settings table");
+		assertTrue(QolSettings.SPEC.rawSections().containsKey(QolSettings.PLAYTIME_MILESTONES_SECTION));
+		assertTrue(QolSettings.SPEC.rawSections().get(QolSettings.PLAYTIME_MILESTONES_SECTION).get() instanceof JsonArray arr && arr.size() == 5);
 	}
 
 	@Test

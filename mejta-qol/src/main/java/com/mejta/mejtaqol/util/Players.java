@@ -38,10 +38,19 @@ public final class Players {
 
 	/** Suggests the names of online players the source may see, except the source itself. */
 	public static CompletableFuture<Suggestions> suggestOthers(CommandContext<CommandSourceStack> ctx, SuggestionsBuilder builder) {
+		return suggest(ctx, builder, false);
+	}
+
+	/** Suggests the names of all online players the source may see, including the source itself. */
+	public static CompletableFuture<Suggestions> suggestVisible(CommandContext<CommandSourceStack> ctx, SuggestionsBuilder builder) {
+		return suggest(ctx, builder, true);
+	}
+
+	private static CompletableFuture<Suggestions> suggest(CommandContext<CommandSourceStack> ctx, SuggestionsBuilder builder, boolean includeSelf) {
 		ServerPlayer self = ctx.getSource().getPlayer();
 		String typed = builder.getRemaining().toLowerCase(Locale.ROOT);
 		for (ServerPlayer p : ctx.getSource().getServer().getPlayerList().getPlayers()) {
-			if (p == self || (self != null && !MejtaCoreAPI.presence().canSee(self, p.getUUID()))) {
+			if ((!includeSelf && p == self) || (self != null && !MejtaCoreAPI.presence().canSee(self, p.getUUID()))) {
 				continue;
 			}
 			if (name(p).toLowerCase(Locale.ROOT).startsWith(typed)) {

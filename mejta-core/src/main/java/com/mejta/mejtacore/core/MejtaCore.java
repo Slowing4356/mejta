@@ -12,6 +12,7 @@ import com.mejta.mejtacore.api.MejtaAddon;
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.permission.PermissionService;
+import com.mejta.mejtacore.bossbar.BossBars;
 import com.mejta.mejtacore.chat.ChatManager;
 import com.mejta.mejtacore.commands.ServerCommands;
 import com.mejta.mejtacore.config.ConfigManager;
@@ -67,6 +68,7 @@ public final class MejtaCore implements ModInitializer {
 		ViewDistanceController.register(coreConfig);
 		ChatManager.register(coreConfig);
 		PriorityQueue.register(coreConfig);
+		BossBars.register();
 		NotificationBus.get().registerProvider(new InGameProvider());
 		NotificationBus.get().registerProvider(new FileLogProvider());
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> NotificationBus.get().forget(handler.player.getUUID()));

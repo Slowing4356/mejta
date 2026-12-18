@@ -42,7 +42,10 @@ public final class MejtaQuests implements MejtaAddon {
 					log = ctx.logger();
 					QuestStore store = new QuestStore(MejtaCoreAPI.dataStore(ID));
 					service = new QuestService(store, config, log);
-					config.addChangeListener(() -> service.reloadPool());
+					config.addChangeListener(() -> {
+						service.reloadPool();
+						service.communityGoal().onConfigReload(QuestHooks.runningServer());
+					});
 
 					QuestCommands.register();
 					MejtaCoreAPI.registerServerCommands(ID, (root, buildContext) -> root
@@ -50,6 +53,11 @@ public final class MejtaQuests implements MejtaAddon {
 									.requires(MejtaCoreAPI.requires(QuestPermissions.ADMIN))
 									.executes(c -> {
 										Instant now = service.now();
+										CommunityGoalService.GoalState goal = service.communityGoal().currentGoal();
+										String communitySummary = service.communityGoal().isEnabled()
+												? "; Community Goal: " + goal.title() + " (" + goal.progress() + "/" + goal.targetAmount()
+												+ (goal.completed() ? ", COMPLETED" : "") + ")"
+												: "; Community Goal: disabled";
 										c.getSource().sendSystemMessage(Component.literal("MejtaQuests: "
 												+ (service.isEnabled() ? "enabled" : "disabled")
 												+ ", " + service.pool().size() + " quest(s) in pool ("
@@ -58,7 +66,8 @@ public final class MejtaQuests implements MejtaAddon {
 												+ service.activeWeekly().size() + " weekly [" + service.currentWeeklyPeriod()
 												+ ", resets in " + QuestPeriod.formatDuration(QuestPeriod.timeUntilWeeklyReset(now)) + "]), "
 												+ store.storedPlayerFiles() + " player file(s); MejtaCrates "
-												+ (service.isCratesActive() ? "active" : "not installed (using item fallbacks)"))
+												+ (service.isCratesActive() ? "active" : "not installed (using item fallbacks)")
+												+ communitySummary)
 												.withStyle(ChatFormatting.GOLD));
 										return 1;
 									})));

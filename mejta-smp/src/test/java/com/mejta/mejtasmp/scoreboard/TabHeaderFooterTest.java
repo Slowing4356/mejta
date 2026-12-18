@@ -32,8 +32,9 @@ class TabHeaderFooterTest {
 
 		Component footer = TabHeaderFooter.render(
 				SmpSettings.TAB_FOOTER.defaultValue(),
-				12, 100, "19.8", 42, "&#55FFFF[Plus]", "Steve");
-		assertEquals("Ping: 42ms | Rank: [Plus]", footer.getString());
+				12, 100, "19.8", 42, "&#55FFFF[Plus]", "Steve",
+				TabHeaderFooter.selectTip(SmpSettings.TAB_FOOTER_TIPS.defaultValue(), 0));
+		assertEquals("Ping: 42ms | Rank: [Plus]\n/quests \u2014 Daily & weekly rewards", footer.getString());
 	}
 
 	@Test
@@ -60,5 +61,25 @@ class TabHeaderFooterTest {
 	void emptyOrNullTemplateReturnsEmptyComponent() {
 		assertEquals("", TabHeaderFooter.render("", 1, 10, "20.0", 0, "Free", "Alex").getString());
 		assertEquals("", TabHeaderFooter.render(null, 1, 10, "20.0", 0, "Free", "Alex").getString());
+	}
+
+	@Test
+	void parsesAndCyclesTipsAcrossIntervals() {
+		String raw = " Tip one | | Tip two |Tip three ";
+		assertEquals(List.of("Tip one", "Tip two", "Tip three"), TabHeaderFooter.parseTips(raw));
+		assertEquals("Tip one", TabHeaderFooter.selectTip(raw, 0));
+		assertEquals("Tip two", TabHeaderFooter.selectTip(raw, 1));
+		assertEquals("Tip three", TabHeaderFooter.selectTip(raw, 2));
+		assertEquals("Tip one", TabHeaderFooter.selectTip(raw, 3));
+		assertEquals("", TabHeaderFooter.selectTip("  |  ", 0));
+		assertEquals("", TabHeaderFooter.selectTip(null, 0));
+
+		assertEquals(0, TabHeaderFooter.tipIndexForTick(0, 15));
+		assertEquals(0, TabHeaderFooter.tipIndexForTick(299, 15));
+		assertEquals(1, TabHeaderFooter.tipIndexForTick(300, 15));
+		assertEquals(2, TabHeaderFooter.tipIndexForTick(600, 15));
+
+		Component header = TabHeaderFooter.render("Header &e{tip}", 1, 10, "20.0", 5, "Free", "Alex", "Tip two");
+		assertEquals("Header Tip two", header.getString());
 	}
 }

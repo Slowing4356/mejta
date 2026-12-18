@@ -46,6 +46,8 @@ public final class MarketSettings {
 
 	public static final Setting<Boolean> BOT_ENABLED = Setting.bool("bot.enabled", true)
 			.describedAs("A market bot buys and sells a little now and then, so the market stays alive with few players online");
+	public static final Setting<Boolean> BOT_OPT_IN_DEFAULT = Setting.bool("bot.opt_in_default", false)
+			.describedAs("Whether players allow the market bot to buy their listings and deliver into their buy orders by default");
 	public static final Setting<String> BOT_NAME = Setting.string("bot.name", "Market Trader")
 			.validatedBy(s -> !s.isBlank() && s.length() <= 32)
 			.describedAs("Name the bot's listings and buy orders are shown with");
@@ -86,7 +88,7 @@ public final class MarketSettings {
 	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
 			.add(ENABLED, LISTING_MAX, LISTING_HOURS, MIN_PRICE, MAX_PRICE,
 					LISTING_FEE, SALES_TAX, ORDERS_ENABLED, ORDERS_MAX, ORDERS_HOURS,
-					ORDERS_MAX_AMOUNT, ANNOUNCE_SALES, AUDIT_TRADES, BOT_ENABLED, BOT_NAME, BOT_INTERVAL_MIN, BOT_INTERVAL_MAX, BOT_FULL_PLAYERS,
+					ORDERS_MAX_AMOUNT, ANNOUNCE_SALES, AUDIT_TRADES, BOT_ENABLED, BOT_OPT_IN_DEFAULT, BOT_NAME, BOT_INTERVAL_MIN, BOT_INTERVAL_MAX, BOT_FULL_PLAYERS,
 					BOT_MAX_PLAYERS, BOT_BUY_FACTOR, BOT_SELL_FACTOR, BOT_DAILY_BUDGET, BOT_BUDGET_CAP, BOT_DAILY_STOCK, BOT_MIN_LISTINGS, BOT_MAX_LISTINGS,
 					BOT_MAX_ORDERS, PRICE_HISTORY_DAYS, PRICE_MIN_SAMPLES, PRICE_MAX_DAILY_CHANGE, PRICE_BAND)
 			.migration(1, data -> {

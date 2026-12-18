@@ -215,10 +215,8 @@ public final class MarketBot {
 			return Optional.empty();
 		}
 		return switch (action) {
-			case BUY_LISTING -> market.botBuy(cheap.get())
-					? Optional.of("bought " + cheap.get().count() + " x " + cheap.get().itemId() + " from " + cheap.get().sellerName())
-					: Optional.empty();
-			case FILL_ORDER -> fill(paying.get(), now);
+			case BUY_LISTING -> buyListing(cheap.get(), now);
+			case FILL_ORDER -> fillOrder(paying.get(), now);
 			case LIST_ITEMS -> list(pickByDemand(listable, now), now);
 			case PLACE_ORDER -> order(orderable.get(random.nextInt(orderable.size())), now);
 		};
@@ -237,23 +235,63 @@ public final class MarketBot {
 		return market.config().get(MarketSettings.BOT_SELL_FACTOR);
 	}
 
-	/** A player listing of a price-list item, plain, affordable and at most the bot's buy price per item: the best deal. */
+	private double priceBand() {
+		return market.config().get(MarketSettings.PRICE_BAND);
+	}
+
+	/** Buys an opted-in player's fair-priced listing if within budget. */
+	public Optional<String> buyListing(Lot lot, long now) {
+		if (lot == null || lot.seller().equals(PriceBook.BOT) || lot.expired(now)
+				|| !market.allowBotTrades(lot.seller())
+				|| lot.price() > available(now)
+				|| !market.priceList().contains(lot.itemId())
+				|| !plain(lot)) {
+			return Optional.empty();
+		}
+		OptionalLong ref = market.reference(lot.itemId());
+		if (ref.isEmpty() || !BotPolicy.isFairListingPrice(lot.price(), lot.count(), ref.getAsLong(), buyFactor())) {
+			return Optional.empty();
+		}
+		return market.botBuy(lot)
+				? Optional.of("bought " + lot.count() + " x " + lot.itemId() + " from " + lot.sellerName())
+				: Optional.empty();
+	}
+
+	/** Delivers items into an opted-in player's fair-priced buy order. */
+	public Optional<String> fillOrder(BuyOrder order, long now) {
+		if (order == null || order.owner().equals(PriceBook.BOT) || order.expired(now)
+				|| !market.allowBotTrades(order.owner())
+				|| !market.priceList().contains(order.itemId())) {
+			return Optional.empty();
+		}
+		OptionalLong ref = market.reference(order.itemId());
+		if (ref.isEmpty() || !BotPolicy.isFairOrderPrice(order.unitPrice(), ref.getAsLong(), buyFactor(), sellFactor(), priceBand())) {
+			return Optional.empty();
+		}
+		int stock = market.ledger().stockLeft(order.itemId(), now, market.config().get(MarketSettings.BOT_DAILY_STOCK));
+		int count = Math.min(stock, Math.min(order.remaining(), 64));
+		if (count <= 0) {
+			return Optional.empty();
+		}
+		return market.botFill(order, count)
+				? Optional.of("sold " + count + " x " + order.itemId() + " into " + order.ownerName() + "'s buy order")
+				: Optional.empty();
+	}
+
+	/** A player listing of a price-list item, opted-in, plain, affordable and within fair markprice range: the best deal. */
 	private Optional<Lot> cheapestListing(long now) {
 		long budget = available(now);
 		Lot best = null;
 		double bestRatio = Double.MAX_VALUE;
 		for (Lot lot : market.store().listed()) {
-			if (lot.seller().equals(PriceBook.BOT) || lot.expired(now) || lot.price() > budget || !market.priceList().contains(lot.itemId())
+			if (lot.seller().equals(PriceBook.BOT) || lot.expired(now) || lot.price() > budget
+					|| !market.allowBotTrades(lot.seller())
+					|| !market.priceList().contains(lot.itemId())
 					|| !plain(lot)) {
 				continue;
 			}
 			OptionalLong ref = market.reference(lot.itemId());
-			if (ref.isEmpty()) {
-				continue;
-			}
-			long max = BotPolicy.buyPrice(ref.getAsLong(), buyFactor());
-			// Compared per item without rounding: a lot of 3 for 10 is 3.33 each.
-			if (max <= 0 || lot.price() > max * (long) lot.count()) {
+			if (ref.isEmpty() || !BotPolicy.isFairListingPrice(lot.price(), lot.count(), ref.getAsLong(), buyFactor())) {
 				continue;
 			}
 			double ratio = (double) lot.price() / lot.count() / ref.getAsLong();
@@ -279,15 +317,17 @@ public final class MarketBot {
 		}
 	}
 
-	/** A player buy order for a price-list item that pays at least the bot's sell price, with stock left: the best paying. */
+	/** A player buy order for a price-list item, opted-in, within fair markprice range, with stock left: the best paying. */
 	private Optional<BuyOrder> bestOrder(long now) {
 		int dailyStock = market.config().get(MarketSettings.BOT_DAILY_STOCK);
 		return market.store().openOrders().stream()
-				.filter(o -> !o.owner().equals(PriceBook.BOT) && !o.expired(now) && market.priceList().contains(o.itemId())
+				.filter(o -> !o.owner().equals(PriceBook.BOT) && !o.expired(now)
+						&& market.allowBotTrades(o.owner())
+						&& market.priceList().contains(o.itemId())
 						&& market.ledger().stockLeft(o.itemId(), now, dailyStock) > 0)
 				.filter(o -> {
 					OptionalLong ref = market.reference(o.itemId());
-					return ref.isPresent() && o.unitPrice() >= BotPolicy.sellPrice(ref.getAsLong(), buyFactor(), sellFactor());
+					return ref.isPresent() && BotPolicy.isFairOrderPrice(o.unitPrice(), ref.getAsLong(), buyFactor(), sellFactor(), priceBand());
 				})
 				.max(Comparator.comparingDouble(o -> (double) o.unitPrice() / market.reference(o.itemId()).orElse(1)));
 	}
@@ -327,17 +367,6 @@ public final class MarketBot {
 			}
 		}
 		return out;
-	}
-
-	private Optional<String> fill(BuyOrder order, long now) {
-		int stock = market.ledger().stockLeft(order.itemId(), now, market.config().get(MarketSettings.BOT_DAILY_STOCK));
-		int max = Math.min(stock, Math.min(order.remaining(), 64));
-		if (max <= 0) {
-			return Optional.empty();
-		}
-		int count = 1 + random.nextInt(max);
-		return market.botFill(order, count) ? Optional.of("sold " + count + " x " + order.itemId() + " into " + order.ownerName() + "'s buy order")
-				: Optional.empty();
 	}
 
 	/** A random item, more likely the more players searched for it lately. */

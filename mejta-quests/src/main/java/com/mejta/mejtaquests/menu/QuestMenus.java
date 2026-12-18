@@ -17,11 +17,15 @@ import net.minecraft.world.item.Items;
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.menu.MenuIcons;
 import com.mejta.mejtacore.api.menu.ServerMenu;
+import com.mejta.mejtaquests.CommunityGoalService;
 import com.mejta.mejtaquests.MejtaQuests;
 import com.mejta.mejtaquests.QuestPermissions;
 import com.mejta.mejtaquests.QuestService;
+import com.mejta.mejtaquests.QuestSettings;
 import com.mejta.mejtaquests.data.PlayerQuestData;
+import com.mejta.mejtaquests.data.QuestCycle;
 import com.mejta.mejtaquests.data.QuestDefinition;
+import com.mejta.mejtaquests.data.QuestDifficulty;
 import com.mejta.mejtaquests.data.QuestPeriod;
 
 /**
@@ -29,7 +33,7 @@ import com.mejta.mejtaquests.data.QuestPeriod;
  * vanilla clients and MejtaCore clients alike.
  */
 public final class QuestMenus {
-	private static final int BAR_SEGMENTS = 16;
+	private static final int BAR_SEGMENTS = 10;
 
 	private QuestMenus() {
 	}
@@ -47,10 +51,11 @@ public final class QuestMenus {
 		menu.icon(4, () -> {
 			Instant now = service.now();
 			PlayerQuestData data = service.playerData(player);
-			long claimed = daily.stream().filter(q -> data.entry(q).claimed()).count();
+			List<QuestDefinition> currentDaily = service.activeDailyFor(player);
+			long claimed = currentDaily.stream().filter(q -> data.entry(q).claimed()).count();
 			List<Component> lore = new ArrayList<>();
 			lore.add(MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilDailyReset(now))));
-			lore.add(MenuIcons.line("Claimed: " + claimed + " / " + daily.size()));
+			lore.add(MenuIcons.line("Claimed: " + claimed + " / " + currentDaily.size()));
 			if (extraDaily > 0) {
 				lore.add(Component.literal("Rank bonus: +" + extraDaily + " daily slot" + (extraDaily == 1 ? "" : "s"))
 						.withStyle(ChatFormatting.YELLOW));
@@ -61,16 +66,17 @@ public final class QuestMenus {
 		});
 
 		// Row 1 (slots 9..17): Daily quests
-		placeQuestsRow(menu, 9, daily, player, service);
+		placeQuestsRow(menu, 9, QuestCycle.DAILY, daily.size(), player, service);
 
 		// Row 2: Weekly header
 		menu.icon(22, () -> {
 			Instant now = service.now();
 			PlayerQuestData data = service.playerData(player);
-			long claimed = weekly.stream().filter(q -> data.entry(q).claimed()).count();
+			List<QuestDefinition> currentWeekly = service.activeWeeklyFor(player);
+			long claimed = currentWeekly.stream().filter(q -> data.entry(q).claimed()).count();
 			List<Component> lore = new ArrayList<>();
 			lore.add(MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilWeeklyReset(now))));
-			lore.add(MenuIcons.line("Claimed: " + claimed + " / " + weekly.size()));
+			lore.add(MenuIcons.line("Claimed: " + claimed + " / " + currentWeekly.size()));
 			if (extraWeekly > 0) {
 				lore.add(Component.literal("Rank bonus: +" + extraWeekly + " weekly slot" + (extraWeekly == 1 ? "" : "s"))
 						.withStyle(ChatFormatting.YELLOW));
@@ -81,15 +87,17 @@ public final class QuestMenus {
 		});
 
 		// Row 3 (slots 27..35): Weekly quests
-		placeQuestsRow(menu, 27, weekly, player, service);
+		placeQuestsRow(menu, 27, QuestCycle.WEEKLY, weekly.size(), player, service);
 
-		// Row 4 (slots 36..44): Controls bar
+		// Row 4 (slots 36..44): Controls & status bar
+		menu.icon(37, () -> streakAndRerollsIcon(player, service));
+
 		menu.button(39, () -> {
 			long ready = service.countClaimable(player);
 			if (ready > 0) {
 				return MenuIcons.of(Items.EMERALD,
 						Component.literal("Claim All (" + ready + ")").withStyle(ChatFormatting.GREEN),
-						Component.literal("Click to claim all completed quest rewards").withStyle(ChatFormatting.YELLOW));
+						Component.literal("Click to claim all completed rewards").withStyle(ChatFormatting.YELLOW));
 			}
 			return MenuIcons.of(Items.GRAY_DYE,
 					Component.literal("No Rewards Ready").withStyle(ChatFormatting.GRAY),
@@ -109,8 +117,11 @@ public final class QuestMenus {
 					Component.literal("Quest Info").withStyle(ChatFormatting.AQUA),
 					MenuIcons.line("Daily reset: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilDailyReset(now)) + " (00:00 UTC)"),
 					MenuIcons.line("Weekly reset: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilWeeklyReset(now)) + " (Monday UTC)"),
-					MenuIcons.line("Rewards: " + (service.isCratesActive() ? "MejtaCrates keys" : "Direct item rewards")));
+					MenuIcons.line("Rewards: " + (service.isCratesActive() ? "MejtaCrates keys" : "Direct item rewards")
+							+ (service.isEconomyAvailable() ? " + Coins" : "")));
 		});
+
+		menu.icon(41, () -> communityGoalIcon(service));
 
 		menu.closeButton(44);
 		menu.fillEmpty()
@@ -119,18 +130,39 @@ public final class QuestMenus {
 				.open(player);
 	}
 
-	private static void placeQuestsRow(ServerMenu.Builder menu, int rowStart, List<QuestDefinition> quests,
+	private static void placeQuestsRow(ServerMenu.Builder menu, int rowStart, QuestCycle cycle, int initialCount,
 			ServerPlayer player, QuestService service) {
-		if (quests.isEmpty()) {
+		if (initialCount <= 0) {
 			menu.icon(rowStart + 4, () -> MenuIcons.of(Items.BARRIER,
 					Component.literal("No quests configured").withStyle(ChatFormatting.GRAY)));
 			return;
 		}
-		int count = Math.min(9, quests.size());
+		int count = Math.min(9, initialCount);
 		int[] slots = centeredSlots(rowStart, count);
 		for (int i = 0; i < count; i++) {
-			QuestDefinition quest = quests.get(i);
-			menu.button(slots[i], () -> questIcon(player, service, quest), click -> {
+			final int index = i;
+			menu.button(slots[i], () -> {
+				List<QuestDefinition> current = cycle == QuestCycle.DAILY
+						? service.activeDailyFor(player)
+						: service.activeWeeklyFor(player);
+				if (index >= current.size()) {
+					return MenuIcons.of(Items.GRAY_STAINED_GLASS_PANE, Component.empty());
+				}
+				return questIcon(player, service, current.get(index));
+			}, click -> {
+				List<QuestDefinition> current = cycle == QuestCycle.DAILY
+						? service.activeDailyFor(click.player())
+						: service.activeWeeklyFor(click.player());
+				if (index >= current.size()) {
+					click.menu().close();
+					return;
+				}
+				QuestDefinition quest = current.get(index);
+				if (cycle == QuestCycle.DAILY && click.type().isShift()) {
+					handleRerollClick(click.player(), service, quest);
+					click.menu().refresh();
+					return;
+				}
 				QuestService.ClaimOutcome outcome = service.claim(click.player(), quest.id());
 				switch (outcome) {
 					case CLAIMED -> click.menu().refresh();
@@ -148,10 +180,40 @@ public final class QuestMenus {
 		}
 	}
 
+	private static void handleRerollClick(ServerPlayer player, QuestService service, QuestDefinition quest) {
+		QuestService.RerollResult res = service.reroll(player, quest.id());
+		switch (res.outcome()) {
+			case REROLLED -> player.sendSystemMessage(Component.literal("[Quests] ").withStyle(ChatFormatting.GOLD)
+					.append(Component.literal("Rerolled ").withStyle(ChatFormatting.GREEN))
+					.append(Component.literal(res.replaced().title()).withStyle(ChatFormatting.GRAY))
+					.append(Component.literal(" -> ").withStyle(ChatFormatting.GREEN))
+					.append(Component.literal(res.replacement() != null ? res.replacement().title() : "new quest").withStyle(ChatFormatting.AQUA))
+					.append(Component.literal(" (" + res.remainingRerolls() + " left today).").withStyle(ChatFormatting.YELLOW)));
+			case NO_REROLLS_LEFT -> player.sendSystemMessage(Component.literal(
+					res.maxRerolls() <= 0
+							? "You don't have daily quest rerolls unlocked."
+							: "You have used all " + res.maxRerolls() + " daily reroll(s) today.")
+					.withStyle(ChatFormatting.RED));
+			case ALREADY_COMPLETED -> player.sendSystemMessage(
+					Component.literal("You cannot reroll a quest that is already completed.").withStyle(ChatFormatting.GRAY));
+			case NO_ALTERNATIVES -> player.sendSystemMessage(
+					Component.literal("No unused daily quests remain in the pool today.").withStyle(ChatFormatting.GRAY));
+			case NOT_DAILY -> player.sendSystemMessage(
+					Component.literal("Only daily quests can be rerolled.").withStyle(ChatFormatting.GRAY));
+			case SAVE_FAILED -> player.sendSystemMessage(
+					Component.literal("Could not save your reroll right now; please try again.").withStyle(ChatFormatting.RED));
+			case DISABLED -> player.sendSystemMessage(
+					Component.literal("Quests are currently disabled.").withStyle(ChatFormatting.RED));
+			case NOT_ACTIVE -> player.sendSystemMessage(
+					Component.literal("That quest is no longer active.").withStyle(ChatFormatting.GRAY));
+		}
+	}
+
 	private static ItemStack questIcon(ServerPlayer player, QuestService service, QuestDefinition quest) {
 		PlayerQuestData.QuestEntry entry = service.playerData(player).entry(quest);
 		boolean claimed = entry.claimed();
 		boolean claimable = entry.isClaimable(quest.required());
+		QuestDifficulty difficulty = quest.difficulty();
 
 		Item item = claimed ? Items.LIME_STAINED_GLASS_PANE : resolveIcon(quest.icon());
 		MutableComponent title = Component.literal(quest.title()).withStyle(
@@ -163,37 +225,92 @@ public final class QuestMenus {
 		}
 
 		List<Component> lore = new ArrayList<>();
+		lore.add(Component.literal(difficulty.badge()).withStyle(difficulty.color())
+				.append(Component.literal(" \u2022 " + quest.type().displayName()).withStyle(ChatFormatting.DARK_AQUA)));
 		if (!quest.description().isEmpty()) {
 			lore.add(MenuIcons.line(quest.description()));
 		}
-		lore.add(Component.literal(quest.cycle().displayName() + " \u2022 " + quest.type().displayName()).withStyle(ChatFormatting.DARK_AQUA));
 		lore.add(progressBar(entry.progress(), quest.required()));
-		String rewardText = quest.targetsMejtaCrates() && !service.isCratesActive() && quest.hasFallbackItem()
-				? quest.fallbackCount() + "x " + prettyItemId(quest.fallbackItem())
-				: quest.rewardLabel();
 		lore.add(Component.literal("Reward: ").withStyle(ChatFormatting.GRAY)
-				.append(Component.literal(rewardText).withStyle(ChatFormatting.AQUA)));
+				.append(Component.literal(service.formatRewardDisplay(quest)).withStyle(ChatFormatting.AQUA)));
 		if (claimable) {
-			lore.add(Component.literal("Click to claim reward!").withStyle(ChatFormatting.YELLOW));
+			lore.add(Component.literal("Click to claim!").withStyle(ChatFormatting.YELLOW));
 		} else if (claimed) {
-			lore.add(Component.literal("Reward claimed for this cycle").withStyle(ChatFormatting.DARK_GREEN));
+			lore.add(Component.literal("Claimed for this cycle").withStyle(ChatFormatting.DARK_GREEN));
+		} else if (quest.cycle() == QuestCycle.DAILY && service.remainingRerolls(player.getUUID()) > 0) {
+			lore.add(Component.literal("Shift-click to reroll (" + service.remainingRerolls(player.getUUID()) + " left)")
+					.withStyle(ChatFormatting.YELLOW));
 		} else {
 			lore.add(Component.literal("In progress").withStyle(ChatFormatting.DARK_GRAY));
 		}
 		return MenuIcons.of(item, title, lore);
 	}
 
+	private static ItemStack streakAndRerollsIcon(ServerPlayer player, QuestService service) {
+		PlayerQuestData data = service.playerData(player);
+		String today = service.currentDailyPeriod();
+		int streak = data.effectiveDailyStreak(today);
+		boolean doneToday = today.equals(data.lastCompletedDay());
+		int maxRerolls = service.maxRerolls(player.getUUID());
+		int remaining = service.remainingRerolls(player.getUUID());
+		String day3 = QuestService.prettyName(service.config().get(QuestSettings.STREAK_DAY3_CRATE));
+		String day7 = QuestService.prettyName(service.config().get(QuestSettings.STREAK_DAY7_CRATE));
+
+		List<Component> lore = new ArrayList<>();
+		lore.add(Component.literal("Daily Streak: ").withStyle(ChatFormatting.GRAY)
+				.append(Component.literal(streak + " day" + (streak == 1 ? "" : "s"))
+						.withStyle(streak > 0 ? ChatFormatting.GOLD : ChatFormatting.WHITE))
+				.append(Component.literal(doneToday ? " (Today complete!)" : " (Claim all dailies today)")
+						.withStyle(doneToday ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)));
+		lore.add(MenuIcons.line("Day 3 Bonus: 1x " + day3 + " Key"));
+		lore.add(MenuIcons.line("Day 7+ Bonus: 1x " + day7 + " Key"));
+		if (maxRerolls > 0) {
+			lore.add(Component.literal("Daily Rerolls: ").withStyle(ChatFormatting.GRAY)
+					.append(Component.literal(remaining + "/" + maxRerolls + " left")
+							.withStyle(remaining > 0 ? ChatFormatting.YELLOW : ChatFormatting.DARK_GRAY)));
+		} else {
+			lore.add(MenuIcons.line("Daily Rerolls: 0 (rank perk)"));
+		}
+		return MenuIcons.of(Items.BLAZE_POWDER,
+				Component.literal("Streak & Rerolls").withStyle(ChatFormatting.GOLD),
+				lore);
+	}
+
+	private static ItemStack communityGoalIcon(QuestService service) {
+		CommunityGoalService community = service.communityGoal();
+		if (!community.isEnabled()) {
+			return MenuIcons.of(Items.GRAY_DYE,
+					Component.literal("Community Goal").withStyle(ChatFormatting.GRAY),
+					MenuIcons.line("Currently disabled"));
+		}
+		CommunityGoalService.GoalState goal = community.currentGoal();
+		String crateName = QuestService.prettyName(community.configuredCrate());
+		List<Component> lore = new ArrayList<>();
+		lore.add(Component.literal(goal.title()).withStyle(ChatFormatting.YELLOW));
+		lore.add(progressBar(goal.progress(), goal.targetAmount()));
+		lore.add(Component.literal("Reward: ").withStyle(ChatFormatting.GRAY)
+				.append(Component.literal("All Players 1x " + crateName + " Key").withStyle(ChatFormatting.AQUA)));
+		if (goal.completed()) {
+			lore.add(Component.literal("COMPLETED this week!").withStyle(ChatFormatting.GREEN));
+		} else {
+			lore.add(MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(
+					QuestPeriod.timeUntilWeeklyReset(service.now()))));
+		}
+		return MenuIcons.of(goal.completed() ? Items.EMERALD_BLOCK : Items.BEACON,
+				Component.literal("Weekly Community Goal").withStyle(goal.completed() ? ChatFormatting.GREEN : ChatFormatting.AQUA),
+				lore);
+	}
+
 	public static MutableComponent progressBar(int progress, int required) {
 		int clamped = Math.max(0, Math.min(progress, required));
 		int filled = required <= 0 ? BAR_SEGMENTS : (int) Math.round((double) clamped / required * BAR_SEGMENTS);
-		int pct = required <= 0 ? 100 : (int) Math.floor((double) clamped * 100.0 / required);
 		String done = "|".repeat(Math.max(0, Math.min(filled, BAR_SEGMENTS)));
 		String todo = ".".repeat(Math.max(0, BAR_SEGMENTS - done.length()));
 		return Component.literal("[").withStyle(ChatFormatting.DARK_GRAY)
 				.append(Component.literal(done).withStyle(ChatFormatting.GREEN))
 				.append(Component.literal(todo).withStyle(ChatFormatting.GRAY))
 				.append(Component.literal("] ").withStyle(ChatFormatting.DARK_GRAY))
-				.append(Component.literal(clamped + "/" + required + " (" + pct + "%)")
+				.append(Component.literal(clamped + "/" + required)
 						.withStyle(clamped >= required ? ChatFormatting.GREEN : ChatFormatting.WHITE));
 	}
 
@@ -224,11 +341,5 @@ public final class QuestMenus {
 			}
 		}
 		return Items.PAPER;
-	}
-
-	private static String prettyItemId(String id) {
-		int colon = id.indexOf(':');
-		String path = colon >= 0 ? id.substring(colon + 1) : id;
-		return path.replace('_', ' ');
 	}
 }

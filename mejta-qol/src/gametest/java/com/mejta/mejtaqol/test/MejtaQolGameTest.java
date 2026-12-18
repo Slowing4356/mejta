@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
@@ -25,8 +26,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.stats.Stats;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
@@ -41,6 +45,12 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
@@ -54,6 +64,7 @@ import com.mejta.mejtaqol.cosmetic.CondenseRecipes;
 import com.mejta.mejtaqol.cosmetic.DeathMsgCommand;
 import com.mejta.mejtaqol.cosmetic.HatCommand;
 import com.mejta.mejtaqol.cosmetic.NickCommand;
+import com.mejta.mejtaqol.cosmetic.PlaytimeMilestones;
 import com.mejta.mejtaqol.cosmetic.RenameCommand;
 import com.mejta.mejtaqol.cosmetic.SitManager;
 import com.mejta.mejtaqol.cosmetic.TrailManager;
@@ -113,13 +124,19 @@ public class MejtaQolGameTest {
 			portableShulkerBox(helper, a);
 			perRankPermissionsAndWarmup(helper, server, config, a);
 			v21CosmeticsAndProvider(helper, server, a);
+			v22Features(helper, level, server, config, a);
 		} finally {
 			config.set(QolSettings.WARMUP_SECONDS, warmup);
 			config.set(QolSettings.HOMES_ENABLED, true);
+			config.set(QolSettings.LIGHT_ENABLED, true);
+			config.set(QolSettings.CAMPFIRE_REST_ENABLED, true);
 			MejtaCoreAPI.ranks().clearRank(server, AuditActor.server("gametest"), A_ID, "qol_a");
 			MejtaCoreAPI.chat().setNickname(server, A_ID, null);
+			MejtaCoreAPI.chat().setChatTag(server, A_ID, null);
 			MejtaQoL.sit().discardAll();
 			MejtaQoL.crawl().clear();
+			MejtaQoL.builderQol().clear();
+			a.removeEffect(MobEffects.NIGHT_VISION);
 			a.setGlowingTag(false);
 			for (UUID id : List.of(A_ID, B_ID)) {
 				List.copyOf(MejtaQoL.homes().book(id).all().keySet()).forEach(name -> MejtaQoL.homes().book(id).delete(name));
@@ -129,6 +146,7 @@ public class MejtaQolGameTest {
 				MejtaQoL.prefs().setGlowEnabled(id, false);
 				MejtaQoL.prefs().setDeathMessage(id, null);
 				MejtaQoL.prefs().setTrail(id, null);
+				MejtaQoL.prefs().clearClaimedMilestones(id);
 			}
 		}
 		helper.succeed();
@@ -136,9 +154,9 @@ public class MejtaQolGameTest {
 
 	private static void commandsAreRegistered(GameTestHelper helper, MinecraftServer server) {
 		for (String name : List.of("tpa", "tpahere", "tpaccept", "tpdeny", "tpacancel", "tptoggle", "sethome", "home", "delhome", "homes",
-				"back", "spawn", "setspawn", "warp", "warps", "setwarp", "delwarp", "rtp", "enderchest", "ec", "workbench", "craft", "anvil",
+				"back", "spawn", "setspawn", "warp", "warps", "biomes", "setwarp", "delwarp", "rtp", "enderchest", "ec", "workbench", "craft", "anvil",
 				"stonecutter", "grindstone", "smithing", "loom", "cartography", "trash", "hat", "sit", "crawl", "glow", "rename", "deathmsg", "trail",
-				"nick", "condense", "afk", "r", "reply", "qol")) {
+				"playtime", "light", "nick", "condense", "afk", "r", "reply", "qol")) {
 			helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild(name) != null, Component.literal("/" + name + " is registered"));
 		}
 	}
@@ -543,6 +561,90 @@ public class MejtaQolGameTest {
 		} finally {
 			MejtaCoreAPI.ranks().clearRank(server, actor, A_ID, "qol_a");
 		}
+	}
+
+	private static void v22Features(GameTestHelper helper, ServerLevel level, MinecraftServer server, ConfigHandle config, ServerPlayer a) {
+		// 1. Stair and slab sitting checks
+		BlockState bottomStair = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.HALF, Half.BOTTOM).setValue(StairBlock.FACING, Direction.NORTH);
+		BlockState topStair = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.HALF, Half.TOP);
+		BlockState bottomSlab = Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
+		BlockState topSlab = Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+		BlockState doubleSlab = Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE);
+
+		helper.assertTrue(SitManager.isSittableBlock(bottomStair), Component.literal("bottom stair is sittable"));
+		helper.assertTrue(!SitManager.isSittableBlock(topStair), Component.literal("top stair is not sittable"));
+		helper.assertTrue(SitManager.isSittableBlock(bottomSlab), Component.literal("bottom slab is sittable"));
+		helper.assertTrue(!SitManager.isSittableBlock(topSlab), Component.literal("top slab is not sittable"));
+		helper.assertTrue(!SitManager.isSittableBlock(doubleSlab), Component.literal("double slab is not sittable"));
+		helper.assertTrue(!SitManager.isSittableBlock(Blocks.STONE.defaultBlockState()), Component.literal("stone is not sittable"));
+		helper.assertValueEqual(SitManager.blockSeatYaw(bottomStair, 0f), 0f, Component.literal("north stair faces south (0 yaw)"));
+
+		BlockPos stairRel = new BlockPos(4, 1, 4);
+		helper.setBlock(stairRel, bottomStair);
+		helper.setBlock(stairRel.above(), Blocks.AIR);
+		helper.assertTrue(SitManager.hasSpaceAbove(level, helper.absolutePos(stairRel)), Component.literal("clear space above stair"));
+		helper.setBlock(stairRel.above(), Blocks.STONE);
+		helper.assertTrue(!SitManager.hasSpaceAbove(level, helper.absolutePos(stairRel)), Component.literal("blocked space above stair"));
+		helper.setBlock(stairRel.above(), Blocks.AIR);
+
+		// 2. /light (builder night vision)
+		PlayerList players = server.getPlayerList();
+		players.op(a.nameAndId(), Optional.of(LevelBasedPermissionSet.MODERATOR), Optional.empty());
+		try {
+			a.removeEffect(MobEffects.NIGHT_VISION);
+			helper.assertValueEqual(MejtaQoL.builderQol().toggleLight(a), 1, Component.literal("/light enabled"));
+			MobEffectInstance effect = a.getEffect(MobEffects.NIGHT_VISION);
+			helper.assertTrue(effect != null && effect.isInfiniteDuration() && !effect.isVisible(),
+					Component.literal("/light grants infinite hidden-particle night vision"));
+
+			config.set(QolSettings.LIGHT_ENABLED, false);
+			MejtaQoL.builderQol().syncLight(a);
+			helper.assertTrue(a.getEffect(MobEffects.NIGHT_VISION) == null && !MejtaQoL.builderQol().isLightEnabled(A_ID),
+					Component.literal("/light removed cleanly when config disabled"));
+			config.set(QolSettings.LIGHT_ENABLED, true);
+
+			helper.assertValueEqual(MejtaQoL.builderQol().toggleLight(a), 1, Component.literal("/light re-enabled"));
+			helper.assertValueEqual(MejtaQoL.builderQol().toggleLight(a), 1, Component.literal("/light toggled off"));
+			helper.assertTrue(a.getEffect(MobEffects.NIGHT_VISION) == null, Component.literal("night vision removed on toggle"));
+		} finally {
+			players.deop(a.nameAndId());
+		}
+
+		// 3. Campfire rest
+		BlockPos fireRel = new BlockPos(3, 1, 5);
+		helper.setBlock(fireRel, Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, true));
+		Vec3 nearFire = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 5)));
+		a.teleportTo(nearFire.x, nearFire.y, nearFire.z);
+		a.setOnGround(true);
+		a.getFoodData().setFoodLevel(14);
+		a.getFoodData().setSaturation(0.0f);
+		helper.assertTrue(MejtaQoL.builderQol().processCampfireRest(a), Component.literal("campfire rest triggers near lit campfire"));
+		helper.assertValueEqual(a.getFoodData().getFoodLevel(), 15, Component.literal("campfire rest restores gentle food"));
+		helper.assertTrue(a.getFoodData().getSaturationLevel() > 0.0f, Component.literal("campfire rest restores gentle saturation"));
+
+		helper.setBlock(fireRel, Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, false));
+		helper.assertTrue(!MejtaQoL.builderQol().processCampfireRest(a), Component.literal("unlit campfire does not trigger rest"));
+		a.getFoodData().setFoodLevel(20);
+		a.getFoodData().setSaturation(5.0f);
+
+		// 4. Playtime milestones (cosmetic chat tag, never modifies rank)
+		PlaytimeMilestones.Milestone first = PlaytimeMilestones.defaultMilestones().getFirst();
+		a.getStats().setValue(a, Stats.CUSTOM.get(Stats.PLAY_TIME), 0);
+		helper.assertTrue(!MejtaQoL.playtime().claim(a, first), Component.literal("milestone refused before 5h"));
+
+		a.getStats().setValue(a, Stats.CUSTOM.get(Stats.PLAY_TIME), (int) first.requiredTicks());
+		String rankBefore = MejtaCoreAPI.ranks().rankId(A_ID);
+		helper.assertTrue(MejtaQoL.playtime().claim(a, first), Component.literal("5h milestone claimed"));
+		helper.assertTrue(!MejtaQoL.playtime().claim(a, first), Component.literal("duplicate claim refused"));
+		helper.assertTrue(MejtaCoreAPI.chat().chatTag(A_ID).equals(Optional.of(first.chatTag())), Component.literal("cosmetic chatTag set"));
+		helper.assertValueEqual(MejtaCoreAPI.ranks().rankId(A_ID), rankBefore, Component.literal("paid/stored rank untouched"));
+		a.getStats().setValue(a, Stats.CUSTOM.get(Stats.PLAY_TIME), 0);
+
+		// 5. Warp categories
+		helper.assertValueEqual(WarpCommands.set(a, "mesa", "biomes"), 1, Component.literal("/setwarp with category"));
+		helper.assertValueEqual(WarpCommands.book().byCategory("biomes").size(), 1, Component.literal("biomes category contains warp"));
+		helper.assertValueEqual(WarpCommands.set(a, "bad", "nonexistent"), 0, Component.literal("/setwarp rejects unknown category"));
+		helper.assertValueEqual(WarpCommands.delete(a, "mesa"), 1, Component.literal("cleanup categorized warp"));
 	}
 
 	private static void assertAt(GameTestHelper helper, ServerPlayer p, Vec3 expected, String when) {

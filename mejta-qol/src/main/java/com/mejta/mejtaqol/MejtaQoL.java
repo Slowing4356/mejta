@@ -29,12 +29,14 @@ import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtaqol.afk.AfkManager;
 import com.mejta.mejtaqol.chat.Replies;
 import com.mejta.mejtaqol.chat.ReplyCommand;
+import com.mejta.mejtaqol.cosmetic.BuilderQol;
 import com.mejta.mejtaqol.cosmetic.CondenseCommand;
 import com.mejta.mejtaqol.cosmetic.CrawlManager;
 import com.mejta.mejtaqol.cosmetic.DeathMsgCommand;
 import com.mejta.mejtaqol.cosmetic.GlowManager;
 import com.mejta.mejtaqol.cosmetic.HatCommand;
 import com.mejta.mejtaqol.cosmetic.NickCommand;
+import com.mejta.mejtaqol.cosmetic.PlaytimeMilestones;
 import com.mejta.mejtaqol.cosmetic.RenameCommand;
 import com.mejta.mejtaqol.cosmetic.SitManager;
 import com.mejta.mejtaqol.cosmetic.TrailManager;
@@ -76,6 +78,8 @@ public final class MejtaQoL implements MejtaAddon {
 	private static volatile CrawlManager crawl;
 	private static volatile GlowManager glow;
 	private static volatile TrailManager trails;
+	private static volatile PlaytimeMilestones playtime;
+	private static volatile BuilderQol builderQol;
 	private static volatile MinecraftServer server;
 
 	@Override
@@ -108,6 +112,8 @@ public final class MejtaQoL implements MejtaAddon {
 					crawl = new CrawlManager();
 					glow = new GlowManager(prefs);
 					trails = new TrailManager(prefs);
+					playtime = new PlaytimeMilestones(prefs);
+					builderQol = new BuilderQol();
 
 					TpaCommands.register();
 					HomeCommands.register();
@@ -117,6 +123,7 @@ public final class MejtaQoL implements MejtaAddon {
 					Stations.register();
 					HatCommand.register();
 					SitManager.register();
+					SitManager.registerEvents();
 					NickCommand.register();
 					CondenseCommand.register();
 					CrawlManager.register();
@@ -124,6 +131,8 @@ public final class MejtaQoL implements MejtaAddon {
 					RenameCommand.register();
 					DeathMsgCommand.register();
 					TrailManager.register();
+					PlaytimeMilestones.register();
+					BuilderQol.register();
 					AfkManager.register();
 					ReplyCommand.register();
 					QolHelp.register();
@@ -164,6 +173,7 @@ public final class MejtaQoL implements MejtaAddon {
 			sit.onLeave(player.getUUID());
 			crawl.onLeave(player.getUUID());
 			trails.onLeave(player.getUUID());
+			builderQol.onLeave(player);
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) ->
 				teleports.onDamage(entity, source, damage));
@@ -186,6 +196,10 @@ public final class MejtaQoL implements MejtaAddon {
 				tpa.tick();
 				afk.tick(s);
 				glow.tick(s);
+				builderQol.tickLight(s);
+			}
+			if (s.getTickCount() % 40 == 0) {
+				builderQol.tickCampfireRest(s);
 			}
 		});
 	}
@@ -220,6 +234,7 @@ public final class MejtaQoL implements MejtaAddon {
 		sit.discardAll();
 		crawl.clear();
 		trails.clearTracking();
+		builderQol.clear();
 	}
 
 	/**
@@ -235,6 +250,7 @@ public final class MejtaQoL implements MejtaAddon {
 			for (ServerPlayer player : s.getPlayerList().getPlayers()) {
 				s.getCommands().sendCommands(player);
 				afk.refreshTabList(player);
+				builderQol.syncLight(player);
 			}
 		});
 	}
@@ -335,5 +351,13 @@ public final class MejtaQoL implements MejtaAddon {
 
 	public static TrailManager trails() {
 		return trails;
+	}
+
+	public static PlaytimeMilestones playtime() {
+		return playtime;
+	}
+
+	public static BuilderQol builderQol() {
+		return builderQol;
 	}
 }

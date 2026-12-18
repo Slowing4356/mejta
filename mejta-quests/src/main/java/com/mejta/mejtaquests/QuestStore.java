@@ -44,6 +44,22 @@ public final class QuestStore {
 		return aligned;
 	}
 
+	/**
+	 * Reads cached or persisted quest data aligned to current periods without writing a new file if absent.
+	 */
+	public PlayerQuestData peek(UUID player, String dailyPeriod, String weeklyPeriod) {
+		PlayerQuestData cached = cache.get(player);
+		if (cached == null) {
+			cached = dataStore.read(DataStore.playerKey(PLAYERS_PREFIX, player))
+					.map(obj -> PlayerQuestData.fromJson(obj, ""))
+					.orElse(null);
+		}
+		if (cached == null) {
+			return PlayerQuestData.empty("", dailyPeriod, weeklyPeriod);
+		}
+		return cached.forPeriods("", dailyPeriod, weeklyPeriod);
+	}
+
 	/** Queues an asynchronous write for incremental quest progress. */
 	public void saveAsync(UUID player, PlayerQuestData data) {
 		cache.put(player, data);

@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,12 +33,14 @@ public final class MarketStore {
 	static final String LOTS = "lots";
 	static final String ORDERS = "orders";
 	static final String PAYOUTS = "payouts";
+	static final String PREFS = "prefs";
 	private static final char[] HEX = "0123456789abcdef".toCharArray();
 
 	private final DataStore store;
 	private final Map<String, Lot> lots = new LinkedHashMap<>();
 	private final Map<String, BuyOrder> orders = new LinkedHashMap<>();
 	private final Map<String, Payout> payouts = new LinkedHashMap<>();
+	private final Map<UUID, MarketPrefs> prefs = new LinkedHashMap<>();
 	private final RandomGenerator random = RandomGenerator.getDefault();
 
 	public MarketStore(DataStore store) {
@@ -56,11 +59,27 @@ public final class MarketStore {
 		lots.clear();
 		orders.clear();
 		payouts.clear();
+		prefs.clear();
 		List<String> damaged = new ArrayList<>();
 		loadFolder(LOTS, Lot::fromJson, l -> l.state() == Lot.State.GONE, Lot::id, lots, damaged);
 		loadFolder(ORDERS, BuyOrder::fromJson, o -> o.state() == BuyOrder.State.CLOSED, BuyOrder::id, orders, damaged);
 		loadFolder(PAYOUTS, Payout::fromJson, p -> false, Payout::id, payouts, damaged);
+		loadFolder(PREFS, MarketPrefs::fromJson, p -> false, p -> p.player().toString().toLowerCase(Locale.ROOT), prefsMapById(prefs), damaged);
 		return damaged;
+	}
+
+	private static Map<String, MarketPrefs> prefsMapById(Map<UUID, MarketPrefs> target) {
+		return new java.util.AbstractMap<>() {
+			@Override
+			public MarketPrefs put(String key, MarketPrefs value) {
+				return target.put(value.player(), value);
+			}
+
+			@Override
+			public java.util.Set<Entry<String, MarketPrefs>> entrySet() {
+				return java.util.Set.of();
+			}
+		};
 	}
 
 	private <T> void loadFolder(String folder, Function<JsonObject, Optional<T>> parse, Predicate<T> finished,
@@ -201,6 +220,27 @@ public final class MarketStore {
 		store.writeNow(PAYOUTS + "/" + payout.id(), paid);
 		payouts.remove(payout.id());
 		store.delete(PAYOUTS + "/" + payout.id());
+	}
+
+	// ---------------------------------------------------------------- player preferences
+
+	public Optional<MarketPrefs> prefs(UUID player) {
+		return Optional.ofNullable(prefs.get(player));
+	}
+
+	public boolean allowBotTrades(UUID player, boolean defaultValue) {
+		MarketPrefs p = prefs.get(player);
+		if (p != null) {
+			return p.allowBotTrades();
+		}
+		Optional<MarketPrefs> onDisk = store.read(DataStore.playerKey(PREFS, player)).flatMap(MarketPrefs::fromJson);
+		onDisk.ifPresent(loaded -> prefs.put(player, loaded));
+		return onDisk.map(MarketPrefs::allowBotTrades).orElse(defaultValue);
+	}
+
+	public void saveNow(MarketPrefs pref) throws IOException {
+		store.writeNow(DataStore.playerKey(PREFS, pref.player()), pref.toJson());
+		prefs.put(pref.player(), pref);
 	}
 
 	// ---------------------------------------------------------------- small documents

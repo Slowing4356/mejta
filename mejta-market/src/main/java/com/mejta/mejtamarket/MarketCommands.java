@@ -46,6 +46,7 @@ public final class MarketCommands {
 		for (String name : List.of("ah", "market")) {
 			MejtaCoreAPI.registerRootCommand(MejtaMarket.ID, name, (root, ctx) -> playerCommands(root, market, menus));
 		}
+		MejtaCoreAPI.registerRootCommand(MejtaMarket.ID, "orders", (root, ctx) -> ordersRootCommands(root, market, menus));
 		MejtaCoreAPI.registerServerCommands(MejtaMarket.ID, (root, ctx) -> root
 				.then(Commands.literal("status").requires(MejtaCoreAPI.requires(MarketPermissions.ADMIN))
 						.executes(c -> status(c.getSource(), market)))
@@ -133,6 +134,8 @@ public final class MarketCommands {
 					menus.orders(p);
 					return 1;
 				}))
+				.then(Commands.literal("prices").executes(c -> openPrices(c.getSource().getPlayerOrException(), market, menus, false)))
+				.then(botOptInNode(market))
 				.then(Commands.literal("order").requires(MejtaCoreAPI.requires(MarketPermissions.ORDERS))
 						.then(Commands.argument("amount", IntegerArgumentType.integer(1, 100_000))
 								.then(Commands.argument("price", StringArgumentType.word())
@@ -143,6 +146,42 @@ public final class MarketCommands {
 						.executes(c -> price(c.getSource().getPlayerOrException(), market, null))
 						.then(Commands.argument("item", StringArgumentType.greedyString()).suggests(MarketCommands::suggestItems)
 								.executes(c -> price(c.getSource().getPlayerOrException(), market, StringArgumentType.getString(c, "item")))));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> ordersRootCommands(LiteralArgumentBuilder<CommandSourceStack> root,
+			MarketService market, MarketMenus menus) {
+		return root.requires(MejtaCoreAPI.requires(MarketPermissions.USE))
+				.executes(c -> {
+					ServerPlayer p = c.getSource().getPlayerOrException();
+					if (refuse(p, market)) {
+						return 0;
+					}
+					menus.orders(p);
+					return 1;
+				})
+				.then(Commands.literal("prices").executes(c -> openPrices(c.getSource().getPlayerOrException(), market, menus, true)))
+				.then(botOptInNode(market));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> botOptInNode(MarketService market) {
+		return Commands.literal("bot")
+				.executes(c -> {
+					ServerPlayer p = c.getSource().getPlayerOrException();
+					boolean on = market.allowBotTrades(p.getUUID());
+					p.sendSystemMessage(Msg.info("Bot Purchases & Delivery: " + (on ? "ON" : "OFF")
+							+ ". Use /ah bot on|off or /orders bot on|off to change."));
+					return 1;
+				})
+				.then(Commands.literal("on").executes(c -> market.setAllowBotTrades(c.getSource().getPlayerOrException(), true) ? 1 : 0))
+				.then(Commands.literal("off").executes(c -> market.setAllowBotTrades(c.getSource().getPlayerOrException(), false) ? 1 : 0));
+	}
+
+	private static int openPrices(ServerPlayer player, MarketService market, MarketMenus menus, boolean backToOrders) {
+		if (refuse(player, market)) {
+			return 0;
+		}
+		menus.prices(player, backToOrders);
+		return 1;
 	}
 
 	private static boolean refuse(ServerPlayer player, MarketService market) {
@@ -166,7 +205,9 @@ public final class MarketCommands {
 				{"/ah search [text]", "find items (without text: type on a sign)"},
 				{"/ah sell [price] [amount]", "sell what you hold, for that price in all (without a price: type it on a sign)"},
 				{"/ah order <amount> <price each> [item]", "ask to buy items (holding one, leave out the item)"},
-				{"/ah orders", "buy orders you can sell into"},
+				{"/orders", "buy orders you can sell into (/orders prices, /orders bot on|off)"},
+				{"/ah prices", "view current markprices and bot buy/sell prices"},
+				{"/ah bot <on|off>", "toggle bot purchases and order delivery"},
 				{"/ah collect", "your collection box"},
 				{"/ah listings", "your listings"},
 				{"/ah price [item]", "what an item sells for"}}) {
