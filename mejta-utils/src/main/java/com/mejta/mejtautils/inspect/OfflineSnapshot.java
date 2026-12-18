@@ -1,5 +1,6 @@
 package com.mejta.mejtautils.inspect;
 
+import java.util.List;
 import java.util.Optional;
 
 import com.mojang.authlib.GameProfile;
@@ -14,6 +15,9 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.ValueInput;
+
+import com.mejta.mejtacore.api.MejtaCoreAPI;
+import com.mejta.mejtacore.api.enderchest.EnderChestService;
 
 /**
  * A read-only copy of an offline player's saved inventory and ender chest.
@@ -35,17 +39,26 @@ public final class OfflineSnapshot {
 	private final ServerPlayer player;
 	private final String dimension;
 	private final ItemStack[] inventory = new ItemStack[41];
-	private final ItemStack[] enderChest = new ItemStack[27];
+	private final int enderChestRows;
+	private final ItemStack[] enderChest;
 
-	private OfflineSnapshot(NameAndId profile, ServerPlayer player, String dimension) {
+	private OfflineSnapshot(NameAndId profile, ServerPlayer player, String dimension, int enderChestRows, List<ItemStack> extraEnderChest) {
 		this.profile = profile;
 		this.player = player;
 		this.dimension = dimension;
+		this.enderChestRows = Math.clamp(enderChestRows, 3, 6);
+		this.enderChest = new ItemStack[this.enderChestRows * 9];
 		for (int i = 0; i < 41; i++) {
 			inventory[i] = player.getInventory().getItem(i).copy();
 		}
 		for (int i = 0; i < 27; i++) {
 			enderChest[i] = player.getEnderChestInventory().getItem(i).copy();
+		}
+		for (int i = 27; i < enderChest.length; i++) {
+			int extraIndex = i - 27;
+			ItemStack stack = extraIndex < extraEnderChest.size() && extraEnderChest.get(extraIndex) != null
+					? extraEnderChest.get(extraIndex) : ItemStack.EMPTY;
+			enderChest[i] = stack.copy();
 		}
 	}
 
@@ -63,7 +76,10 @@ public final class OfflineSnapshot {
 			temp.load(input);
 			dimension = input.getString("Dimension").orElse("minecraft:overworld");
 		}
-		return Optional.of(new OfflineSnapshot(profile, temp, dimension));
+		EnderChestService ecs = MejtaCoreAPI.enderChests();
+		int ecRows = ecs.isAvailable() ? Math.clamp(ecs.rows(server, profile.id()), 3, 6) : 3;
+		List<ItemStack> extra = ecs.isAvailable() ? ecs.loadOfflineExtra(server, profile.id()) : List.of();
+		return Optional.of(new OfflineSnapshot(profile, temp, dimension, ecRows, extra));
 	}
 
 	public NameAndId profile() {
@@ -84,7 +100,15 @@ public final class OfflineSnapshot {
 		return inventory[i].copy();
 	}
 
+	public int enderChestRows() {
+		return enderChestRows;
+	}
+
+	public int enderChestSize() {
+		return enderChest.length;
+	}
+
 	public ItemStack enderChest(int i) {
-		return enderChest[i].copy();
+		return i >= 0 && i < enderChest.length ? enderChest[i].copy() : ItemStack.EMPTY;
 	}
 }

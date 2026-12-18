@@ -200,14 +200,24 @@ class QuestClaimTest {
 
 	private static String sampleMatchingId(QuestDefinition quest) {
 		return switch (quest.type()) {
-			case MINING -> quest.targets().stream().anyMatch(t -> t.contains("diamond"))
-					? "minecraft:deepslate_diamond_ore"
-					: quest.targets().stream().anyMatch(t -> t.contains("stone"))
-							? "minecraft:stone"
-							: "minecraft:iron_ore";
-			case CRAFT_OR_COOK -> "farmersdelight:beef_stew";
+			case MINING -> {
+				if (quest.targets().stream().anyMatch(t -> t.contains("diamond"))) {
+					yield "minecraft:deepslate_diamond_ore";
+				}
+				if (quest.targets().stream().anyMatch(t -> t.contains("stone"))) {
+					yield "minecraft:stone";
+				}
+				if (quest.targets().stream().anyMatch(t -> t.contains("regions_unexplored"))) {
+					yield "regions_unexplored:redwood_log";
+				}
+				yield "minecraft:iron_ore";
+			}
+			case CRAFT_OR_COOK -> quest.targets().stream().anyMatch(t -> t.contains("mcwholidays"))
+					? "mcwholidays:string_lights"
+					: "farmersdelight:beef_stew";
 			case MOB_KILL -> "minecraft:zombie";
 			case BIOME_EXPLORE -> "regions_unexplored:redwoods";
+			case FISH_CAUGHT -> QuestService.FISH_CAUGHT_TARGET;
 		};
 	}
 

@@ -36,9 +36,28 @@ public record QuestDefinition(
 		String rewardLabel,
 		String rewardCommand,
 		String fallbackItem,
-		int fallbackCount) {
+		int fallbackCount,
+		String rewardCrate,
+		int rewardAmount) {
 
 	public static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_.-]{0,63}");
+
+	public QuestDefinition(
+			String id,
+			String title,
+			String description,
+			QuestCycle cycle,
+			QuestType type,
+			List<String> targets,
+			int required,
+			String icon,
+			String rewardLabel,
+			String rewardCommand,
+			String fallbackItem,
+			int fallbackCount) {
+		this(id, title, description, cycle, type, targets, required, icon, rewardLabel,
+				rewardCommand, fallbackItem, fallbackCount, "", 1);
+	}
 
 	public QuestDefinition {
 		Objects.requireNonNull(id, "id");
@@ -67,6 +86,8 @@ public record QuestDefinition(
 		rewardLabel = rewardLabel == null || rewardLabel.isBlank() ? defaultRewardLabel(cycle) : rewardLabel.trim();
 		fallbackItem = fallbackItem == null ? "" : fallbackItem.trim().toLowerCase(Locale.ROOT);
 		fallbackCount = Math.max(0, Math.min(fallbackCount, 64));
+		rewardCrate = rewardCrate == null ? "" : rewardCrate.trim().toLowerCase(Locale.ROOT);
+		rewardAmount = Math.max(1, Math.min(rewardAmount, 64));
 	}
 
 	/** Whether a registry ID (e.g. {@code regions_unexplored:redwoods} or {@code farmersdelight:beef_stew}) matches this quest. */
@@ -85,6 +106,9 @@ public record QuestDefinition(
 
 	/** Formats the reward command for a specific player and quest, stripping any leading slash. */
 	public String formatRewardCommand(String playerName, String playerUuid) {
+		if (hasRewardCrate()) {
+			return "crates give " + playerName + " " + rewardCrate + " " + rewardAmount;
+		}
 		if (rewardCommand.isEmpty()) {
 			return "";
 		}
@@ -95,10 +119,49 @@ public record QuestDefinition(
 				.replace("{title}", title));
 	}
 
-	/** Whether this quest's primary reward command targets MejtaCrates ({@code crates ...}). */
+	/** Whether this quest declares a native {@code reward_crate} ID. */
+	public boolean hasRewardCrate() {
+		return !rewardCrate.isEmpty();
+	}
+
+	/** Whether this quest's primary reward targets MejtaCrates ({@code reward_crate} or {@code crates ...}). */
 	public boolean targetsMejtaCrates() {
+		if (hasRewardCrate()) {
+			return true;
+		}
 		String lower = rewardCommand.toLowerCase(Locale.ROOT);
 		return lower.startsWith("crates ") || lower.startsWith("mejtaadmin mejtacrates ");
+	}
+
+	/**
+	 * Returns the MejtaCrates crate ID referenced by this quest (either from {@code reward_crate} or parsed
+	 * from {@code crates give <player> <crateId> ...} / {@code mejtaadmin mejtacrates give <player> <crateId> ...}).
+	 */
+	public Optional<String> referencedCrateId() {
+		if (hasRewardCrate()) {
+			return Optional.of(rewardCrate);
+		}
+		if (rewardCommand.isEmpty()) {
+			return Optional.empty();
+		}
+		String[] tokens = rewardCommand.trim().split("\\s+");
+		if (tokens.length >= 4
+				&& tokens[0].equalsIgnoreCase("crates")
+				&& tokens[1].equalsIgnoreCase("give")) {
+			String candidate = tokens[3].trim().toLowerCase(Locale.ROOT);
+			if (!candidate.isEmpty() && !candidate.contains("{")) {
+				return Optional.of(candidate);
+			}
+		} else if (tokens.length >= 5
+				&& tokens[0].equalsIgnoreCase("mejtaadmin")
+				&& tokens[1].equalsIgnoreCase("mejtacrates")
+				&& tokens[2].equalsIgnoreCase("give")) {
+			String candidate = tokens[4].trim().toLowerCase(Locale.ROOT);
+			if (!candidate.isEmpty() && !candidate.contains("{")) {
+				return Optional.of(candidate);
+			}
+		}
+		return Optional.empty();
 	}
 
 	public boolean hasFallbackItem() {
@@ -120,6 +183,10 @@ public record QuestDefinition(
 		obj.addProperty("required", required);
 		obj.addProperty("icon", icon);
 		obj.addProperty("reward_label", rewardLabel);
+		if (hasRewardCrate()) {
+			obj.addProperty("reward_crate", rewardCrate);
+			obj.addProperty("reward_amount", rewardAmount);
+		}
 		obj.addProperty("reward_command", rewardCommand);
 		if (hasFallbackItem()) {
 			obj.addProperty("fallback_item", fallbackItem);
@@ -158,8 +225,12 @@ public record QuestDefinition(
 			String fallbackItem = str(obj, "fallback_item");
 			int fallbackCount = obj.has("fallback_count") && obj.get("fallback_count").isJsonPrimitive()
 					? obj.get("fallback_count").getAsInt() : 0;
+			String rewardCrate = str(obj, "reward_crate");
+			int rewardAmount = obj.has("reward_amount") && obj.get("reward_amount").isJsonPrimitive()
+					? obj.get("reward_amount").getAsInt() : 1;
 			return Optional.of(new QuestDefinition(id, title, description, cycle.get(), type.get(),
-					targets, required, icon, rewardLabel, rewardCommand, fallbackItem, fallbackCount));
+					targets, required, icon, rewardLabel, rewardCommand, fallbackItem, fallbackCount,
+					rewardCrate, rewardAmount));
 		} catch (RuntimeException e) {
 			return Optional.empty();
 		}
@@ -178,6 +249,12 @@ public record QuestDefinition(
 		}
 		if (p.equals("any_farmers_delight")) {
 			return normalizedId.startsWith("farmersdelight:");
+		}
+		if (p.equals("any_mcw_holidays")) {
+			return normalizedId.startsWith("mcwholidays:");
+		}
+		if (p.equals("any_streams_reflowing")) {
+			return normalizedId.startsWith("streams_reflowing:");
 		}
 		if (p.contains("*")) {
 			return matchesGlob(p, normalizedId);
@@ -230,6 +307,7 @@ public record QuestDefinition(
 			case BIOME_EXPLORE -> "minecraft:compass";
 			case CRAFT_OR_COOK -> "minecraft:cooked_beef";
 			case MOB_KILL -> "minecraft:iron_sword";
+			case FISH_CAUGHT -> "minecraft:fishing_rod";
 		};
 	}
 

@@ -1,8 +1,10 @@
 package com.mejta.mejtaqol.teleport;
 
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -139,48 +141,101 @@ public final class Teleports {
 			player.sendSystemMessage(dimension.get());
 			return false;
 		}
-		int warmup = warmupSeconds(player);
+		int warmupTicks = warmupTicks(player);
 		Pending replaced = pending.remove(player.getUUID());
 		if (replaced != null) {
 			player.sendSystemMessage(Msg.info("Your earlier teleport was replaced."));
 		}
-		Pending p = new Pending(feature, label, target, Locations.of(player), warmup * 20);
-		if (warmup <= 0) {
+		Pending p = new Pending(feature, label, target, Locations.of(player), warmupTicks);
+		if (warmupTicks <= 0) {
 			complete(player, p);
 			return true;
 		}
 		pending.put(player.getUUID(), p);
+		String waitText = formatWarmupSeconds(warmupTicks / 20.0);
 		player.sendSystemMessage(Msg.info("Teleporting to ").append(label.copy().withStyle(ChatFormatting.GOLD))
-				.append(Msg.info(" in " + warmup + " s." + (config.get(QolSettings.CANCEL_ON_MOVE) ? " Don't move." : ""))));
+				.append(Msg.info(" in " + waitText + "." + (config.get(QolSettings.CANCEL_ON_MOVE) ? " Don't move." : ""))));
+		Msg.actionBar(player, Msg.highlight("Teleporting in " + waitText + "..."));
 		return true;
 	}
 
-	/** Effective teleport warmup in seconds for {@code player}. */
-	public int warmupSeconds(ServerPlayer player) {
-		int base = config.get(QolSettings.WARMUP_SECONDS);
-		int shortWarmup = config.get(QolSettings.WARMUP_SHORT_SECONDS);
+	/** Effective teleport warmup in ticks (20 ticks = 1.0s) for {@code player}. */
+	public int warmupTicks(ServerPlayer player) {
+		return secondsToTicks(warmupSecondsDouble(player));
+	}
+
+	/** Effective teleport warmup in decimal seconds for {@code player}. */
+	public double warmupSecondsDouble(ServerPlayer player) {
+		double base = config.get(QolSettings.WARMUP_SECONDS);
+		int shortMillis = config.get(QolSettings.WARMUP_SHORT_MILLIS);
+		int shortSecLegacy = config.get(QolSettings.WARMUP_SHORT_SECONDS);
+		double shortWarmup = (shortMillis == 1000 && shortSecLegacy != 1) ? shortSecLegacy : (shortMillis / 1000.0);
 		boolean hasShort = MejtaCoreAPI.hasPermission(player, QolPermissions.TELEPORT_WARMUP_SHORT);
-		OptionalInt explicit = MejtaCoreAPI.permissions().findInt(player.getUUID(), "mejtaqol.teleport.warmup").isPresent()
-				? OptionalInt.of(MejtaCoreAPI.permissions().getMinInt(player, "mejtaqol.teleport.warmup", base))
-				: OptionalInt.empty();
-		return resolveWarmup(bypasses(player), base, shortWarmup, hasShort, explicit);
+		OptionalDouble explicit = MejtaCoreAPI.permissions().findDouble(player.getUUID(), "mejtaqol.teleport.warmup").isPresent()
+				? OptionalDouble.of(MejtaCoreAPI.permissions().getMinDouble(player, "mejtaqol.teleport.warmup", base))
+				: OptionalDouble.empty();
+		return resolveWarmupSeconds(bypasses(player), base, shortWarmup, hasShort, explicit);
+	}
+
+	/** Effective teleport warmup rounded to whole seconds for {@code player}. */
+	public int warmupSeconds(ServerPlayer player) {
+		return (int) Math.round(warmupSecondsDouble(player));
 	}
 
 	/**
-	 * Pure warmup resolution: bypass or disabled default (0) -> 0; else explicit {@code mejtaqol.teleport.warmup.<n>};
-	 * else {@code shortWarmup} if {@code mejtaqol.teleport.warmup.short}; else {@code defaultWarmup}.
+	 * Pure decimal warmup resolution in seconds: bypass or disabled default (0) -> 0; else explicit
+	 * {@code mejtaqol.teleport.warmup.<n>} (supports decimals like {@code 0.75}); else {@code shortWarmupSeconds}
+	 * if {@code mejtaqol.teleport.warmup.short}; else {@code defaultWarmupSeconds}.
 	 */
-	public static int resolveWarmup(boolean bypass, int defaultWarmup, int shortWarmup, boolean hasShortPerm, OptionalInt explicitWarmup) {
-		if (bypass || defaultWarmup <= 0) {
-			return 0;
+	public static double resolveWarmupSeconds(
+			boolean bypass,
+			double defaultWarmupSeconds,
+			double shortWarmupSeconds,
+			boolean hasShortPerm,
+			OptionalDouble explicitWarmup) {
+		if (bypass || defaultWarmupSeconds <= 0.0) {
+			return 0.0;
 		}
 		if (explicitWarmup != null && explicitWarmup.isPresent()) {
-			return Math.clamp(explicitWarmup.getAsInt(), 0, 60);
+			double v = explicitWarmup.getAsDouble();
+			return Double.isFinite(v) ? Math.clamp(v, 0.0, 60.0) : 0.0;
 		}
 		if (hasShortPerm) {
-			return Math.clamp(shortWarmup, 0, 60);
+			return Double.isFinite(shortWarmupSeconds) ? Math.clamp(shortWarmupSeconds, 0.0, 60.0) : 0.0;
 		}
-		return Math.clamp(defaultWarmup, 0, 60);
+		return Double.isFinite(defaultWarmupSeconds) ? Math.clamp(defaultWarmupSeconds, 0.0, 60.0) : 0.0;
+	}
+
+	/** Converts decimal seconds to server ticks (20 ticks/s, e.g. {@code 0.75s} -> {@code 15} ticks). */
+	public static int secondsToTicks(double seconds) {
+		if (seconds <= 0.0 || !Double.isFinite(seconds)) {
+			return 0;
+		}
+		return Math.max(0, (int) Math.round(seconds * 20.0));
+	}
+
+	/** Formats a warmup duration cleanly: {@code "3s"} for whole seconds, {@code "0.75s"} or {@code "1.5s"} for decimals. */
+	public static String formatWarmupSeconds(double seconds) {
+		double clamped = Math.max(0.0, seconds);
+		long rounded = Math.round(clamped);
+		if (Math.abs(clamped - rounded) < 0.005) {
+			return rounded + "s";
+		}
+		String formatted = String.format(Locale.ROOT, "%.2f", clamped);
+		if (formatted.endsWith("0")) {
+			formatted = formatted.substring(0, formatted.length() - 1);
+		}
+		return formatted + "s";
+	}
+
+	/**
+	 * Pure integer warmup resolution (kept for compatibility): delegates to {@link #resolveWarmupSeconds}.
+	 */
+	public static int resolveWarmup(boolean bypass, int defaultWarmup, int shortWarmup, boolean hasShortPerm, OptionalInt explicitWarmup) {
+		OptionalDouble explicit = (explicitWarmup != null && explicitWarmup.isPresent())
+				? OptionalDouble.of(explicitWarmup.getAsInt())
+				: OptionalDouble.empty();
+		return (int) Math.round(resolveWarmupSeconds(bypass, defaultWarmup, shortWarmup, hasShortPerm, explicit));
 	}
 
 	/** Whether the player has a teleport waiting. */
@@ -220,8 +275,8 @@ public final class Teleports {
 				it.remove();
 				Msg.actionBar(player, Component.empty());
 				complete(player, p);
-			} else if (p.ticksLeft % 20 == 0) {
-				Msg.actionBar(player, Msg.highlight("Teleporting in " + p.ticksLeft / 20 + "..."));
+			} else if (p.ticksLeft % 20 == 0 || (p.ticksLeft < 20 && p.ticksLeft % 5 == 0)) {
+				Msg.actionBar(player, Msg.highlight("Teleporting in " + formatWarmupSeconds(p.ticksLeft / 20.0) + "..."));
 			}
 		}
 	}

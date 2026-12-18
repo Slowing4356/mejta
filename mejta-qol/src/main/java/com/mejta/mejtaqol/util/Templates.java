@@ -47,4 +47,18 @@ public final class Templates {
 		return template != null && !template.isBlank() && template.length() <= max && template.indexOf('\n') < 0
 				&& template.indexOf('\u00a7') < 0;
 	}
+
+	/**
+	 * Whether a template is acceptable for an optional setting: empty string {@code ""} (meaning disabled)
+	 * or a valid single-line template up to {@code max} characters.
+	 */
+	public static boolean validOrEmpty(String template, int max) {
+		if (template == null) {
+			return false;
+		}
+		if (template.isEmpty()) {
+			return true;
+		}
+		return valid(template, max);
+	}
 }

@@ -8,7 +8,8 @@ public enum QuestType {
 	MINING("Mining"),
 	BIOME_EXPLORE("Exploration"),
 	CRAFT_OR_COOK("Cooking & Crafting"),
-	MOB_KILL("Hunting");
+	MOB_KILL("Hunting"),
+	FISH_CAUGHT("Fishing");
 
 	private final String displayName;
 

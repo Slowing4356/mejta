@@ -55,8 +55,8 @@ public final class QuestCommands {
 		PlayerQuestData data = service.playerData(player);
 		Instant now = service.now();
 
-		List<QuestDefinition> daily = service.activeDaily();
-		List<QuestDefinition> weekly = service.activeWeekly();
+		List<QuestDefinition> daily = service.activeDailyFor(player);
+		List<QuestDefinition> weekly = service.activeWeeklyFor(player);
 
 		player.sendSystemMessage(Component.literal("=== Daily Quests ")
 				.withStyle(ChatFormatting.GOLD)
@@ -143,10 +143,12 @@ public final class QuestCommands {
 	private static int reload(CommandContext<CommandSourceStack> c) {
 		MejtaQuests.config().reload();
 		int total = MejtaQuests.service().reloadPool();
+		List<String> crateWarnings = MejtaQuests.service().validateCrates();
 		int daily = MejtaQuests.service().activeDaily().size();
 		int weekly = MejtaQuests.service().activeWeekly().size();
+		String warnSuffix = crateWarnings.isEmpty() ? "" : " (" + crateWarnings.size() + " missing crate warning(s) logged)";
 		c.getSource().sendSuccess(() -> Component.literal("Reloaded MejtaQuests: " + total
-				+ " quest(s) in pool (" + daily + " daily active, " + weekly + " weekly active)."), true);
+				+ " quest(s) in pool (" + daily + " daily active, " + weekly + " weekly active)" + warnSuffix + "."), true);
 		return total;
 	}
 }

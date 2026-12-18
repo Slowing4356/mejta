@@ -61,6 +61,10 @@ public final class QuestHooks {
 
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			runningServer = server;
+			QuestService bootService = MejtaQuests.serviceOrNull();
+			if (bootService != null) {
+				bootService.validateCrates();
+			}
 			cancelSampler();
 			samplerTask = MejtaCoreAPI.scheduler().runEvery(SAMPLE_INTERVAL_TICKS, () -> {
 				QuestService service = MejtaQuests.serviceOrNull();

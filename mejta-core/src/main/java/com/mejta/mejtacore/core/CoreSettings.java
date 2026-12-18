@@ -56,6 +56,8 @@ public final class CoreSettings {
 			.describedAs("Rank ID granted when a player reaches ranks.playtime_hours");
 	public static final Setting<Boolean> RANKS_SHOW_PREFIX = Setting.bool("ranks.show_prefix", true)
 			.describedAs("Show rank prefixes and tablist weight sorting via scoreboard teams (players in another mod's team keep it)");
+	public static final Setting<Boolean> RANKS_SYNC_RANKPERMS = Setting.bool("ranks.sync_rankperms", true)
+			.describedAs("Keep mejtacore.rankperms.json automatically synced from ranks[].permissions in mejtacore.json (single source of truth)");
 
 	// Per-Rank View Distance (v2.0)
 	public static final Setting<Boolean> VIEW_DISTANCE_ENABLED = Setting.bool("viewdistance.per_rank.enabled", true)
@@ -154,7 +156,7 @@ public final class CoreSettings {
 	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
 			.add(DEBUG_LOGGING, SHOW_ADDON_IDS, MENU_SOUND, SERVER_MENU_SCREENS, IN_GAME_NOTIFICATIONS, NOTIFICATIONS_FILE_LOG,
 					DISABLED_COMMANDS, AFK_AUTO_MINUTES, COMBAT_TAG_SECONDS,
-					RANKS_DEFAULT, RANKS_PLAYTIME_HOURS, RANKS_PLAYTIME_RANK, RANKS_SHOW_PREFIX,
+					RANKS_DEFAULT, RANKS_PLAYTIME_HOURS, RANKS_PLAYTIME_RANK, RANKS_SHOW_PREFIX, RANKS_SYNC_RANKPERMS,
 					VIEW_DISTANCE_ENABLED,
 					CHAT_FORMATTING_ENABLED, CHAT_FORMAT, CHAT_HOVER_TOOLTIP,
 					CHAT_JOIN_LEAVE_ENABLED, CHAT_JOIN_FORMAT, CHAT_LEAVE_FORMAT, CHAT_JOINMSG_MAX_LENGTH,

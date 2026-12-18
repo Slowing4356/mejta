@@ -41,6 +41,9 @@ import com.google.gson.JsonObject;
  * before or after the change, or neither (then a person decides).
  */
 public final class PendingChange {
+	public static final int MAX_INVENTORY_SLOTS = 41;
+	public static final int MAX_ENDER_CHEST_SLOTS = 54;
+
 	public enum Container {
 		INVENTORY,
 		ENDER_CHEST
@@ -365,7 +368,7 @@ public final class PendingChange {
 				Kind kind = Kind.valueOf(j.get("kind").getAsString());
 				Container container = Container.valueOf(j.get("container").getAsString());
 				int slot = j.get("slot").getAsInt();
-				if (slot < 0 || slot >= (container == Container.INVENTORY ? 41 : 27)) {
+				if (slot < 0 || slot >= (container == Container.INVENTORY ? MAX_INVENTORY_SLOTS : MAX_ENDER_CHEST_SLOTS)) {
 					throw new IllegalArgumentException("slot " + slot + " out of range for " + container);
 				}
 				SlotRef ref = new SlotRef(container, slot);

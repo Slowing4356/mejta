@@ -185,10 +185,30 @@ public final class MejtaDiscord implements MejtaAddon {
 			grimAcBridge.tryHook();
 		}
 		Bridge b = new Bridge(client, redactor, log, new BridgeEvents(), GATEWAY, 1000);
-		b.apply(bridgeConfig());
+		Bridge.Config cfg = bridgeConfig();
+		logStartupIntentRequirements(cfg);
+		b.apply(cfg);
 		bridge = b;
 		String status = String.join("; ", b.statusLines());
 		log.info("MejtaDiscord: {}", status);
+	}
+
+	private static void logStartupIntentRequirements(Bridge.Config cfg) {
+		if (cfg == null || !cfg.enabled() || cfg.token().isEmpty()) {
+			return;
+		}
+		boolean chatIn = cfg.chatToMinecraft() && !cfg.channelId().isEmpty();
+		boolean sync = cfg.syncEnabled();
+		if (chatIn && sync) {
+			log.info("MejtaDiscord requires Discord Privileged Gateway Intents: Message Content Intent (Discord->MC chat) and Server Members Intent (live GUILD_MEMBER_UPDATE role sync) — {}",
+					GatewayClient.DEVELOPER_PORTAL_INTENTS_PATH);
+		} else if (chatIn) {
+			log.info("MejtaDiscord requires Discord Privileged Gateway Intent: Message Content Intent (Discord->MC chat) — {}",
+					GatewayClient.DEVELOPER_PORTAL_INTENTS_PATH);
+		} else if (sync) {
+			log.info("MejtaDiscord requires Discord Privileged Gateway Intent: Server Members Intent (live GUILD_MEMBER_UPDATE role sync) — {}",
+					GatewayClient.DEVELOPER_PORTAL_INTENTS_PATH);
+		}
 	}
 
 	private static void stopBridge() {
@@ -230,7 +250,9 @@ public final class MejtaDiscord implements MejtaAddon {
 				c.get(DiscordSettings.SYNC_GUILD_ID),
 				c.get(DiscordSettings.SYNC_BOOSTER_ROLE_ID),
 				c.get(DiscordSettings.SYNC_BOOSTER_RANK),
-				RoleSyncService.parseMappings(c.get(DiscordSettings.SYNC_ROLE_MAPPINGS)),
+				RoleSyncService.mergeMappings(
+						c.get(DiscordSettings.SYNC_ROLE_MAPPINGS),
+						c.raw(DiscordSettings.SYNC_ROLE_MAP_SECTION)),
 				c.get(DiscordSettings.SYNC_INTERVAL_MINUTES));
 		GrimAcBridge.Config grimCfg = new GrimAcBridge.Config(
 				c.get(DiscordSettings.GRIMAC_ENABLED),
@@ -386,7 +408,10 @@ public final class MejtaDiscord implements MejtaAddon {
 		@Override
 		public void gatewayState(GatewayClient.State state, String detail) {
 			if (state == GatewayClient.State.FAILED) {
-				warnAdmins("Discord bot stopped", "Discord chat is no longer shown in Minecraft: " + detail
+				String title = detail != null && detail.contains("4014")
+						? "Discord bot stopped (4014: Disallowed Privileged Intents)"
+						: "Discord bot stopped";
+				warnAdmins(title, "Discord gateway stopped: " + detail
 						+ ". Fix the setting, then run /mejtaadmin " + ID + " reconnect.");
 			}
 		}

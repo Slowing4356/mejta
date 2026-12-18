@@ -30,9 +30,14 @@ import com.mejta.mejtaqol.afk.AfkManager;
 import com.mejta.mejtaqol.chat.Replies;
 import com.mejta.mejtaqol.chat.ReplyCommand;
 import com.mejta.mejtaqol.cosmetic.CondenseCommand;
+import com.mejta.mejtaqol.cosmetic.CrawlManager;
+import com.mejta.mejtaqol.cosmetic.DeathMsgCommand;
+import com.mejta.mejtaqol.cosmetic.GlowManager;
 import com.mejta.mejtaqol.cosmetic.HatCommand;
 import com.mejta.mejtaqol.cosmetic.NickCommand;
+import com.mejta.mejtaqol.cosmetic.RenameCommand;
 import com.mejta.mejtaqol.cosmetic.SitManager;
+import com.mejta.mejtaqol.cosmetic.TrailManager;
 import com.mejta.mejtaqol.data.Prefs;
 import com.mejta.mejtaqol.enderchest.EnderChestManager;
 import com.mejta.mejtaqol.home.HomeCommands;
@@ -68,6 +73,9 @@ public final class MejtaQoL implements MejtaAddon {
 	private static volatile Replies replies;
 	private static volatile EnderChestManager enderChests;
 	private static volatile SitManager sit;
+	private static volatile CrawlManager crawl;
+	private static volatile GlowManager glow;
+	private static volatile TrailManager trails;
 	private static volatile MinecraftServer server;
 
 	@Override
@@ -95,7 +103,11 @@ public final class MejtaQoL implements MejtaAddon {
 					afk = new AfkManager(config);
 					replies = new Replies();
 					enderChests = new EnderChestManager(MejtaCoreAPI.dataDirectory(ID).resolve("enderchests"));
+					MejtaCoreAPI.enderChests().registerProvider(enderChests);
 					sit = new SitManager();
+					crawl = new CrawlManager();
+					glow = new GlowManager(prefs);
+					trails = new TrailManager(prefs);
 
 					TpaCommands.register();
 					HomeCommands.register();
@@ -107,6 +119,11 @@ public final class MejtaQoL implements MejtaAddon {
 					SitManager.register();
 					NickCommand.register();
 					CondenseCommand.register();
+					CrawlManager.register();
+					GlowManager.register();
+					RenameCommand.register();
+					DeathMsgCommand.register();
+					TrailManager.register();
 					AfkManager.register();
 					ReplyCommand.register();
 					QolHelp.register();
@@ -127,6 +144,7 @@ public final class MejtaQoL implements MejtaAddon {
 			sit.discardAll();
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
+			enderChests.onServerStop(s);
 			server = null;
 			resetState();
 			store.unscope();
@@ -134,6 +152,7 @@ public final class MejtaQoL implements MejtaAddon {
 		ServerPlayerEvents.JOIN.register(player -> {
 			boolean first = Welcome.isFirstJoin(player);
 			Welcome.onJoin(player, first);
+			glow.onJoin(player);
 		});
 		ServerPlayerEvents.LEAVE.register(player -> {
 			teleports.onLeave(player.getUUID());
@@ -143,6 +162,8 @@ public final class MejtaQoL implements MejtaAddon {
 			prefs.forget(player.getUUID());
 			enderChests.onLeave(server, player);
 			sit.onLeave(player.getUUID());
+			crawl.onLeave(player.getUUID());
+			trails.onLeave(player.getUUID());
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) ->
 				teleports.onDamage(entity, source, damage));
@@ -150,6 +171,7 @@ public final class MejtaQoL implements MejtaAddon {
 			if (entity instanceof ServerPlayer player) {
 				teleports.onLeave(player.getUUID());
 				sit.onDeath(player.getUUID());
+				crawl.onDeath(player.getUUID());
 				Welcome.onDeath(player);
 			}
 		});
@@ -157,9 +179,13 @@ public final class MejtaQoL implements MejtaAddon {
 			teleports.tick(s);
 			rtp.tick(s);
 			sit.tick(s);
+			if (s.getTickCount() % 4 == 0) {
+				trails.tick(s);
+			}
 			if (s.getTickCount() % 20 == 0) {
 				tpa.tick();
 				afk.tick(s);
+				glow.tick(s);
 			}
 		});
 	}
@@ -192,6 +218,8 @@ public final class MejtaQoL implements MejtaAddon {
 		prefs.clear();
 		enderChests.reset();
 		sit.discardAll();
+		crawl.clear();
+		trails.clearTracking();
 	}
 
 	/**
@@ -290,5 +318,22 @@ public final class MejtaQoL implements MejtaAddon {
 
 	public static SitManager sit() {
 		return sit;
+	}
+
+	public static CrawlManager crawl() {
+		return crawl;
+	}
+
+	/** {@code null} before initialization or if MejtaQoL failed: the crawl mixin then changes nothing. */
+	public static CrawlManager crawlOrNull() {
+		return crawl;
+	}
+
+	public static GlowManager glow() {
+		return glow;
+	}
+
+	public static TrailManager trails() {
+		return trails;
 	}
 }

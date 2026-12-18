@@ -25,9 +25,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.inventory.ContainerInput;
@@ -49,9 +51,12 @@ import com.mejta.mejtaqol.MejtaQoL;
 import com.mejta.mejtaqol.QolSettings;
 import com.mejta.mejtaqol.cosmetic.CondenseCommand;
 import com.mejta.mejtaqol.cosmetic.CondenseRecipes;
+import com.mejta.mejtaqol.cosmetic.DeathMsgCommand;
 import com.mejta.mejtaqol.cosmetic.HatCommand;
 import com.mejta.mejtaqol.cosmetic.NickCommand;
+import com.mejta.mejtaqol.cosmetic.RenameCommand;
 import com.mejta.mejtaqol.cosmetic.SitManager;
+import com.mejta.mejtaqol.cosmetic.TrailManager;
 import com.mejta.mejtaqol.enderchest.EnderChestManager;
 import com.mejta.mejtaqol.enderchest.EnderChestStorage;
 import com.mejta.mejtaqol.enderchest.ExpandedEnderChest;
@@ -107,17 +112,23 @@ public class MejtaQolGameTest {
 			expandedEnderChest(helper, server, a);
 			portableShulkerBox(helper, a);
 			perRankPermissionsAndWarmup(helper, server, config, a);
+			v21CosmeticsAndProvider(helper, server, a);
 		} finally {
 			config.set(QolSettings.WARMUP_SECONDS, warmup);
 			config.set(QolSettings.HOMES_ENABLED, true);
 			MejtaCoreAPI.ranks().clearRank(server, AuditActor.server("gametest"), A_ID, "qol_a");
 			MejtaCoreAPI.chat().setNickname(server, A_ID, null);
 			MejtaQoL.sit().discardAll();
+			MejtaQoL.crawl().clear();
+			a.setGlowingTag(false);
 			for (UUID id : List.of(A_ID, B_ID)) {
 				List.copyOf(MejtaQoL.homes().book(id).all().keySet()).forEach(name -> MejtaQoL.homes().book(id).delete(name));
 				MejtaQoL.homes().save(id);
 				MejtaQoL.homes().forget(id);
 				MejtaQoL.prefs().setAcceptsTeleportRequests(id, true);
+				MejtaQoL.prefs().setGlowEnabled(id, false);
+				MejtaQoL.prefs().setDeathMessage(id, null);
+				MejtaQoL.prefs().setTrail(id, null);
 			}
 		}
 		helper.succeed();
@@ -126,7 +137,8 @@ public class MejtaQolGameTest {
 	private static void commandsAreRegistered(GameTestHelper helper, MinecraftServer server) {
 		for (String name : List.of("tpa", "tpahere", "tpaccept", "tpdeny", "tpacancel", "tptoggle", "sethome", "home", "delhome", "homes",
 				"back", "spawn", "setspawn", "warp", "warps", "setwarp", "delwarp", "rtp", "enderchest", "ec", "workbench", "craft", "anvil",
-				"stonecutter", "grindstone", "smithing", "loom", "cartography", "trash", "hat", "sit", "nick", "condense", "afk", "r", "reply", "qol")) {
+				"stonecutter", "grindstone", "smithing", "loom", "cartography", "trash", "hat", "sit", "crawl", "glow", "rename", "deathmsg", "trail",
+				"nick", "condense", "afk", "r", "reply", "qol")) {
 			helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild(name) != null, Component.literal("/" + name + " is registered"));
 		}
 	}
@@ -463,6 +475,73 @@ public class MejtaQolGameTest {
 		} finally {
 			MejtaCoreAPI.ranks().clearRank(server, actor, A_ID, "qol_a");
 			config.set(QolSettings.WARMUP_SECONDS, 0);
+		}
+	}
+
+	private static void v21CosmeticsAndProvider(GameTestHelper helper, MinecraftServer server, ServerPlayer a) {
+		// EnderChestProvider registration & 6-row saving
+		helper.assertTrue(MejtaCoreAPI.enderChests().isAvailable(), Component.literal("EnderChestProvider registered with MejtaCore"));
+		AuditActor actor = AuditActor.server("gametest");
+		MejtaCoreAPI.ranks().setRank(server, actor, A_ID, "qol_a", "nitro", "gametest");
+		try {
+			helper.assertValueEqual(MejtaCoreAPI.enderChests().rows(server, A_ID), 6, Component.literal("provider reports 6 rows for nitro"));
+			Container live = MejtaCoreAPI.enderChests().liveContainer(a).orElseThrow();
+			helper.assertValueEqual(live.getContainerSize(), 54, Component.literal("live container has 54 slots"));
+			live.setItem(53, new ItemStack(Items.DIAMOND_BLOCK, 3));
+			MejtaCoreAPI.enderChests().flush(server, A_ID);
+
+			List<ItemStack> offline = MejtaCoreAPI.enderChests().loadOfflineExtra(server, A_ID);
+			helper.assertValueEqual(offline.size(), 27, Component.literal("offline extra has 27 slots"));
+			helper.assertTrue(offline.get(26).is(Items.DIAMOND_BLOCK) && offline.get(26).getCount() == 3,
+					Component.literal("slot 53 persisted via provider"));
+
+			// Save via offline API and verify live container stays in sync
+			offline.set(26, new ItemStack(Items.EMERALD_BLOCK, 2));
+			MejtaCoreAPI.enderChests().saveOfflineExtra(server, A_ID, offline);
+			helper.assertTrue(live.getItem(53).is(Items.EMERALD_BLOCK) && live.getItem(53).getCount() == 2,
+					Component.literal("live container synced with saveOfflineExtra"));
+			live.setItem(53, ItemStack.EMPTY);
+			MejtaCoreAPI.enderChests().flush(server, A_ID);
+
+			// /crawl
+			a.setOnGround(true);
+			helper.assertValueEqual(MejtaQoL.crawl().toggle(a), 1, Component.literal("/crawl on"));
+			helper.assertTrue(MejtaQoL.crawl().isCrawling(a) && a.getPose() == Pose.SWIMMING, Component.literal("crawling sets SWIMMING pose"));
+			helper.assertValueEqual(MejtaQoL.crawl().toggle(a), 1, Component.literal("/crawl off"));
+			helper.assertTrue(!MejtaQoL.crawl().isCrawling(a), Component.literal("crawl toggled off"));
+
+			// /glow
+			helper.assertValueEqual(MejtaQoL.glow().toggle(a), 1, Component.literal("/glow on"));
+			helper.assertTrue(a.hasGlowingTag() && MejtaQoL.prefs().glowEnabled(A_ID), Component.literal("glow enabled and persisted"));
+			helper.assertValueEqual(MejtaQoL.glow().toggle(a), 1, Component.literal("/glow off"));
+			helper.assertTrue(!a.hasGlowingTag() && !MejtaQoL.prefs().glowEnabled(A_ID), Component.literal("glow disabled"));
+
+			// /rename
+			a.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			helper.assertValueEqual(RenameCommand.rename(a, "Blade"), 0, Component.literal("/rename refuses empty hand"));
+			a.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_SWORD));
+			helper.assertValueEqual(RenameCommand.rename(a, "&6Sunblade"), 1, Component.literal("/rename sets custom name"));
+			Component customName = a.getMainHandItem().get(DataComponents.CUSTOM_NAME);
+			helper.assertTrue(customName != null && customName.getString().equals("Sunblade"), Component.literal("formatted custom name applied"));
+			helper.assertValueEqual(RenameCommand.clear(a), 1, Component.literal("/rename clear"));
+			helper.assertTrue(a.getMainHandItem().get(DataComponents.CUSTOM_NAME) == null, Component.literal("custom name cleared"));
+			a.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+
+			// /deathmsg
+			helper.assertValueEqual(DeathMsgCommand.set(a, "&c{player} vanished into the void"), 1, Component.literal("/deathmsg set"));
+			Component deathMsg = DeathMsgCommand.formatDeathMessage(a);
+			helper.assertTrue(deathMsg != null && deathMsg.getString().contains("qol_a") && deathMsg.getString().contains("void"),
+					Component.literal("custom death message rendered"));
+			helper.assertValueEqual(DeathMsgCommand.clear(a), 1, Component.literal("/deathmsg clear"));
+			helper.assertTrue(DeathMsgCommand.formatDeathMessage(a) == null, Component.literal("death message cleared"));
+
+			// /trail
+			helper.assertValueEqual(MejtaQoL.trails().select(a, TrailManager.TrailType.CHERRY), 1, Component.literal("/trail cherry"));
+			helper.assertTrue(MejtaQoL.prefs().trail(A_ID).equals(Optional.of("cherry")), Component.literal("trail persisted"));
+			helper.assertValueEqual(MejtaQoL.trails().clear(a), 1, Component.literal("/trail off"));
+			helper.assertTrue(MejtaQoL.prefs().trail(A_ID).isEmpty(), Component.literal("trail cleared"));
+		} finally {
+			MejtaCoreAPI.ranks().clearRank(server, actor, A_ID, "qol_a");
 		}
 	}
 

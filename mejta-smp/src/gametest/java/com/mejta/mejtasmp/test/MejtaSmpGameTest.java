@@ -248,6 +248,11 @@ public class MejtaSmpGameTest {
 		MejtaSMP.scoreboards().applyTabList(level.getServer());
 		var objective = level.getServer().getScoreboard().getDisplayObjective(DisplaySlot.LIST);
 		helper.assertTrue(objective != null && objective.getName().equals("mejtasmp_tab"), Component.literal("kills shown in the player list"));
+		config.set(SmpSettings.TAB_SCORE, SmpSettings.TabScore.PING);
+		MejtaSMP.scoreboards().applyTabList(level.getServer());
+		var pingObjective = level.getServer().getScoreboard().getDisplayObjective(DisplaySlot.LIST);
+		helper.assertTrue(pingObjective != null && pingObjective.getDisplayName().getString().equals("ms"),
+				Component.literal("ping shown in the player list"));
 		config.set(SmpSettings.TAB_SCORE, SmpSettings.TabScore.NONE);
 		MejtaSMP.scoreboards().applyTabList(level.getServer());
 		helper.assertTrue(level.getServer().getScoreboard().getObjective("mejtasmp_tab") == null, Component.literal("and removed again"));

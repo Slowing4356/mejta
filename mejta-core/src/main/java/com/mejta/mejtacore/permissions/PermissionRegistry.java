@@ -114,7 +114,48 @@ public final class PermissionRegistry {
 				});
 		RANK_SETTINGS.values().forEach(rankSpec::add);
 		rankConfig = configs.open(RANK_CONFIG_ID, rankSpec.build());
+		syncFromRanksConfig();
+		ConfigHandle core = com.mejta.mejtacore.core.MejtaCore.coreConfig();
+		if (core != null) {
+			core.addChangeListener(PermissionRegistry::syncFromRanksConfig);
+		}
 		MejtaLog.debug("Registered {} permission node(s)", SETTINGS.size());
+	}
+
+	/**
+	 * Synchronizes {@code mejtacore.rankperms.json} from {@code ranks[].permissions} in {@code mejtacore.json} so
+	 * admins only have to edit {@code mejtacore.json} as a single source of truth.
+	 */
+	public static void syncFromRanksConfig() {
+		ConfigHandle core = com.mejta.mejtacore.core.MejtaCore.coreConfig();
+		ConfigHandle handle = rankConfig;
+		if (handle == null || (core != null && !core.get(com.mejta.mejtacore.core.CoreSettings.RANKS_SYNC_RANKPERMS))) {
+			return;
+		}
+		List<com.mejta.mejtacore.api.rank.Rank> allRanks = Ranks.get().ranks();
+		if (allRanks.isEmpty()) {
+			return;
+		}
+		synchronized (PermissionRegistry.class) {
+			for (Map.Entry<String, Setting<String>> entry : RANK_SETTINGS.entrySet()) {
+				String node = entry.getKey();
+				String lowestRankId = null;
+				// allRanks is ordered by weight ascending: the first rank whose effective perms grant node is lowest
+				for (com.mejta.mejtacore.api.rank.Rank rank : allRanks) {
+					Boolean match = Permissions.matchRankNode(Ranks.get().inheritanceChain(rank), node);
+					if (Boolean.TRUE.equals(match)) {
+						lowestRankId = rank.id();
+						break;
+					}
+				}
+				if (lowestRankId != null) {
+					handle.trySet(entry.getValue(), lowestRankId);
+				}
+			}
+		}
+		if (handle.isDirty()) {
+			handle.save();
+		}
 	}
 
 	/** Whether the config may only be edited remotely with {@link #CONFIG_PERMISSIONS}. */

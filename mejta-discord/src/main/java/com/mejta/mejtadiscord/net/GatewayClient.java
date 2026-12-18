@@ -69,6 +69,9 @@ public final class GatewayClient implements AutoCloseable {
 	public static final int CHAT_INTENTS = (1) | (1 << 9) | (1 << 15);
 	/** {@link #CHAT_INTENTS} plus GUILD_MEMBERS (privileged: required for live GUILD_MEMBER_UPDATE role sync). */
 	public static final int SYNC_INTENTS = CHAT_INTENTS | (1 << 1);
+	public static final int INTENT_GUILD_MEMBERS = 1 << 1;
+	public static final int INTENT_MESSAGE_CONTENT = 1 << 15;
+	public static final String DEVELOPER_PORTAL_INTENTS_PATH = "https://discord.com/developers/applications -> Your App -> Bot -> Privileged Gateway Intents";
 
 	private static final Set<Integer> FATAL = Set.of(4004, 4010, 4011, 4012, 4013, 4014);
 	/** How long Discord may take to send HELLO after connecting, and READY or RESUMED after IDENTIFY or RESUME. */
@@ -163,7 +166,28 @@ public final class GatewayClient implements AutoCloseable {
 	}
 
 	public void start() {
+		String required = describeRequiredIntents(intents);
+		if (!required.isEmpty()) {
+			log.info("[MejtaDiscord] Connecting to Discord Gateway (required Privileged Gateway Intents: {}; enable at {})",
+					required, DEVELOPER_PORTAL_INTENTS_PATH);
+		}
 		run(() -> connect(gatewayUrl));
+	}
+
+	/** Human-readable list of Discord Privileged Gateway Intents required by {@code intents}. */
+	public static String describeRequiredIntents(int intents) {
+		boolean msgContent = (intents & INTENT_MESSAGE_CONTENT) != 0;
+		boolean serverMembers = (intents & INTENT_GUILD_MEMBERS) != 0;
+		if (msgContent && serverMembers) {
+			return "Message Content Intent (Discord->MC chat) and Server Members Intent (live GUILD_MEMBER_UPDATE role sync)";
+		}
+		if (msgContent) {
+			return "Message Content Intent (Discord->MC chat)";
+		}
+		if (serverMembers) {
+			return "Server Members Intent (live GUILD_MEMBER_UPDATE role sync)";
+		}
+		return "";
 	}
 
 	// ---------------------------------------------------------------- tasks on exec
@@ -403,7 +427,7 @@ public final class GatewayClient implements AutoCloseable {
 			return;
 		}
 		if (FATAL.contains(code)) {
-			lastError = describeFatal(code);
+			lastError = describeFatal(code, intents);
 			log.error("[MejtaDiscord] Discord closed the gateway: {}. The bot will not reconnect until the settings are fixed.", lastError);
 			setState(State.FAILED, lastError);
 			return;
@@ -416,10 +440,29 @@ public final class GatewayClient implements AutoCloseable {
 	}
 
 	static String describeFatal(int code) {
+		return describeFatal(code, SYNC_INTENTS);
+	}
+
+	public static String describeFatal(int code, int intents) {
 		return switch (code) {
 			case 4004 -> "the bot token is invalid (4004)";
 			case 4013 -> "invalid intents (4013)";
-			case 4014 -> "the Message Content intent (or Server Members intent when role sync is enabled) is not enabled for this bot in the Discord Developer Portal (4014)";
+			case 4014 -> {
+				boolean msgContent = (intents & INTENT_MESSAGE_CONTENT) != 0;
+				boolean serverMembers = (intents & INTENT_GUILD_MEMBERS) != 0;
+				String missing;
+				if (msgContent && serverMembers) {
+					missing = "'Message Content Intent' and 'Server Members Intent'";
+				} else if (msgContent) {
+					missing = "'Message Content Intent'";
+				} else if (serverMembers) {
+					missing = "'Server Members Intent'";
+				} else {
+					missing = "the required Privileged Gateway Intent(s)";
+				}
+				yield "Disallowed intent(s) (4014): enable " + missing + " in the Discord Developer Portal ("
+						+ DEVELOPER_PORTAL_INTENTS_PATH + ")";
+			}
 			default -> "Discord refused the connection (" + code + ")";
 		};
 	}

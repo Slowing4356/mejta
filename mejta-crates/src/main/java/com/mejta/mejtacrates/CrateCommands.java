@@ -83,6 +83,7 @@ public final class CrateCommands {
 								.requires(MejtaCoreAPI.requires(CratePermissions.ADMIN))
 								.executes(CrateCommands::showOthersKeys)))
 				.then(Commands.literal("claim")
+						.requires(MejtaCoreAPI.requires(CratePermissions.CLAIM))
 						.executes(c -> MejtaCrates.claimService().claimFor(c.getSource().getPlayerOrException())))
 				.then(Commands.literal("give")
 						.requires(MejtaCoreAPI.requires(CratePermissions.GIVE))

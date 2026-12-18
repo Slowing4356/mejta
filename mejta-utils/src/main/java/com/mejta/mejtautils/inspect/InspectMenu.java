@@ -12,6 +12,7 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 import com.mejta.mejtautils.MejtaUtils;
+import com.mejta.mejtautils.UtilsSettings;
 
 /**
  * Base of every inspection menu (/invsee, /ecsee, offline snapshots).
@@ -36,14 +37,20 @@ public abstract class InspectMenu extends AbstractContainerMenu {
 		super(type, containerId);
 		this.viewer = viewer;
 		this.topSize = rows * 9;
-		// Staff mode discards the staff member's inventory on exit: moving items into it would destroy them.
-		this.editable = editable && !MejtaUtils.staffMode().isActive(viewer.getUUID());
+		this.editable = editable && mayEditAsViewer(viewer);
+	}
+
+	/** Whether {@code viewer} is allowed to edit live containers (considering staff mode and {@code invsee.edit_in_staffmode}). */
+	static boolean mayEditAsViewer(ServerPlayer viewer) {
+		return !MejtaUtils.staffMode().isActive(viewer.getUUID())
+				|| MejtaUtils.config().get(UtilsSettings.INVSEE_EDIT_IN_STAFFMODE);
 	}
 
 	protected static MenuType<?> chestType(int rows) {
 		return switch (rows) {
 			case 3 -> MenuType.GENERIC_9x3;
 			case 4 -> MenuType.GENERIC_9x4;
+			case 5 -> MenuType.GENERIC_9x5;
 			case 6 -> MenuType.GENERIC_9x6;
 			default -> throw new IllegalArgumentException("rows " + rows);
 		};
@@ -64,6 +71,10 @@ public abstract class InspectMenu extends AbstractContainerMenu {
 
 	/** A click in view mode on the viewer's own inventory (offline editing uses it). */
 	protected void onViewerInventoryClick(int slot, ContainerInput input, int button) {
+	}
+
+	/** Called after an editable click or shift-click so live containers can sync and persist. */
+	protected void onEdited() {
 	}
 
 	/** Called once when the menu closes, for any reason. */
@@ -97,6 +108,7 @@ public abstract class InspectMenu extends AbstractContainerMenu {
 			}
 		} else {
 			super.clicked(slotId, button, input, who);
+			onEdited();
 			return;
 		}
 		if (!closed && viewer.containerMenu == this) {
@@ -151,6 +163,14 @@ public abstract class InspectMenu extends AbstractContainerMenu {
 
 	/** Shift-click: only in edit mode, between the target's slots ({@code [0, targetEnd)}) and the viewer's inventory. */
 	protected ItemStack quickMove(int index, int targetEnd) {
+		return quickMove(index, targetEnd, targetEnd);
+	}
+
+	/**
+	 * Shift-click in edit mode: taking from the target covers {@code [0, targetEnd)}; inserting from
+	 * the viewer's inventory targets {@code [0, insertEnd)}.
+	 */
+	protected ItemStack quickMove(int index, int targetEnd, int insertEnd) {
 		if (!editable || index < 0 || index >= slots.size()) {
 			return ItemStack.EMPTY;
 		}
@@ -165,7 +185,7 @@ public abstract class InspectMenu extends AbstractContainerMenu {
 				return ItemStack.EMPTY;
 			}
 		} else if (index >= topSize) {
-			if (!moveItemStackTo(stack, 0, Math.min(targetEnd, 36), false)) {
+			if (!moveItemStackTo(stack, 0, insertEnd, false)) {
 				return ItemStack.EMPTY;
 			}
 		} else {
@@ -176,6 +196,7 @@ public abstract class InspectMenu extends AbstractContainerMenu {
 		} else {
 			slot.setChanged();
 		}
+		onEdited();
 		return original;
 	}
 

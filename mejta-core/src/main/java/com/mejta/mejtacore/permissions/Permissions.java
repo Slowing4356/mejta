@@ -3,6 +3,7 @@ package com.mejta.mejtacore.permissions;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
 
@@ -95,6 +96,31 @@ public final class Permissions implements PermissionService {
 	@Override
 	public OptionalInt findInt(UUID player, String prefix) {
 		return resolveInt(chainFor(player), prefix, true);
+	}
+
+	@Override
+	public double getDouble(ServerPlayer player, String prefix, double defaultValue) {
+		return player == null ? defaultValue : getDouble(player.getUUID(), prefix, defaultValue);
+	}
+
+	@Override
+	public double getDouble(UUID player, String prefix, double defaultValue) {
+		return resolveDouble(chainFor(player), prefix, true).orElse(defaultValue);
+	}
+
+	@Override
+	public double getMinDouble(ServerPlayer player, String prefix, double defaultValue) {
+		return player == null ? defaultValue : getMinDouble(player.getUUID(), prefix, defaultValue);
+	}
+
+	@Override
+	public double getMinDouble(UUID player, String prefix, double defaultValue) {
+		return resolveDouble(chainFor(player), prefix, false).orElse(defaultValue);
+	}
+
+	@Override
+	public OptionalDouble findDouble(UUID player, String prefix) {
+		return resolveDouble(chainFor(player), prefix, false);
 	}
 
 	@Override
@@ -194,6 +220,46 @@ public final class Permissions implements PermissionService {
 			}
 		}
 		return OptionalInt.empty();
+	}
+
+	/**
+	 * Walks the inheritance chain from child to root. The first rank defining any {@code <prefix>.<double>} node
+	 * (including decimals with a dot such as {@code 0.75} or integers such as {@code 2}) determines the value.
+	 */
+	public static OptionalDouble resolveDouble(List<Rank> chain, String prefix, boolean preferMax) {
+		if (prefix == null || prefix.isBlank()) {
+			return OptionalDouble.empty();
+		}
+		String dotPrefix = prefix.trim().toLowerCase(Locale.ROOT);
+		if (!dotPrefix.endsWith(".")) {
+			dotPrefix = dotPrefix + ".";
+		}
+		for (Rank rank : chain) {
+			boolean found = false;
+			double best = preferMax ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+			for (String perm : rank.permissions()) {
+				if (perm.startsWith("-") || !perm.startsWith(dotPrefix)) {
+					continue;
+				}
+				String suffix = perm.substring(dotPrefix.length());
+				if (suffix.isEmpty()) {
+					continue;
+				}
+				try {
+					double value = Double.parseDouble(suffix);
+					if (Double.isFinite(value) && (!found || (preferMax ? value > best : value < best))) {
+						best = value;
+						found = true;
+					}
+				} catch (NumberFormatException ignored) {
+					// non-numeric sibling node (e.g. mejtaqol.teleport.warmup.short)
+				}
+			}
+			if (found) {
+				return OptionalDouble.of(best);
+			}
+		}
+		return OptionalDouble.empty();
 	}
 
 	/**

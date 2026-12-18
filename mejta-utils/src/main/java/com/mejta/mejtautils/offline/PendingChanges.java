@@ -182,10 +182,27 @@ public final class PendingChanges {
 			save(change);
 			return;
 		}
+		boolean touchedEnderChest = false;
 		for (Map.Entry<SlotRef, JsonElement> write : plan.writes().entrySet()) {
 			ItemStack stack = write.getValue() == null ? ItemStack.EMPTY
 					: ItemJson.decode(registries, write.getValue()).orElseThrow(() -> new IllegalStateException("added item no longer decodes"));
-			container(player, write.getKey().container()).setItem(write.getKey().slot(), stack);
+			Container targetContainer = container(player, write.getKey().container());
+			int slot = write.getKey().slot();
+			if (slot < 0 || slot >= targetContainer.getContainerSize()) {
+				throw new IllegalStateException("slot " + slot + " out of range for " + write.getKey().container()
+						+ " (size " + targetContainer.getContainerSize() + ")");
+			}
+			targetContainer.setItem(slot, stack);
+			targetContainer.setChanged();
+			if (write.getKey().container() == PendingChange.Container.ENDER_CHEST) {
+				touchedEnderChest = true;
+			}
+		}
+		if (touchedEnderChest) {
+			player.getEnderChestInventory().setChanged();
+			if (MejtaCoreAPI.enderChests().isAvailable()) {
+				MejtaCoreAPI.enderChests().flush(player.level().getServer(), player.getUUID());
+			}
 		}
 		// Their save holds the result before the change is recorded as applied. If it cannot be written,
 		// the change stays APPLYING and the next join tells from the inventory which side it is on.
@@ -207,12 +224,25 @@ public final class PendingChanges {
 	}
 
 	private static ItemStack live(ServerPlayer player, SlotRef ref) {
-		ItemStack stack = container(player, ref.container()).getItem(ref.slot());
+		Container targetContainer = container(player, ref.container());
+		if (ref.slot() < 0 || ref.slot() >= targetContainer.getContainerSize()) {
+			return null;
+		}
+		ItemStack stack = targetContainer.getItem(ref.slot());
 		return stack.isEmpty() ? null : stack;
 	}
 
 	static Container container(ServerPlayer player, PendingChange.Container kind) {
-		return kind == PendingChange.Container.INVENTORY ? player.getInventory() : player.getEnderChestInventory();
+		if (kind == PendingChange.Container.INVENTORY) {
+			return player.getInventory();
+		}
+		if (MejtaCoreAPI.enderChests().isAvailable()) {
+			Optional<Container> live = MejtaCoreAPI.enderChests().liveContainer(player);
+			if (live.isPresent()) {
+				return live.get();
+			}
+		}
+		return player.getEnderChestInventory();
 	}
 
 	/** Keeps the last {@code invsee.offline.backups} inventories of the player before a change is applied. */
@@ -221,7 +251,7 @@ public final class PendingChanges {
 		JsonObject snapshot = new JsonObject();
 		snapshot.addProperty("time", Instant.now().toString());
 		snapshot.add("inventory", encode(registries, player.getInventory()));
-		snapshot.add("ender_chest", encode(registries, player.getEnderChestInventory()));
+		snapshot.add("ender_chest", encode(registries, container(player, PendingChange.Container.ENDER_CHEST)));
 		String key = DataStore.playerKey(BACKUPS, player.getUUID());
 		JsonObject doc = store.read(key).orElseGet(JsonObject::new);
 		JsonArray list = doc.has("snapshots") ? doc.getAsJsonArray("snapshots") : new JsonArray();

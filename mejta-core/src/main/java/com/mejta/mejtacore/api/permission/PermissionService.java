@@ -1,5 +1,6 @@
 package com.mejta.mejtacore.api.permission;
 
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
 
@@ -55,6 +56,32 @@ public interface PermissionService {
 
 	/** Returns the matched integer for {@code <prefix>.<n>} if present on the player's rank chain. */
 	OptionalInt findInt(UUID player, String prefix);
+
+	/**
+	 * Resolves a decimal permission node of the form {@code <prefix>.<number>} (such as
+	 * {@code mejtaqol.teleport.warmup.0.75}), walking the player's rank inheritance chain from most specific rank to
+	 * root. Returns the highest matching value on the first matching rank, or {@code defaultValue} if none matches.
+	 *
+	 * @since API version 10
+	 */
+	double getDouble(ServerPlayer player, String prefix, double defaultValue);
+
+	/** Like {@link #getDouble(ServerPlayer, String, double)} for a player UUID. @since API version 10 */
+	double getDouble(UUID player, String prefix, double defaultValue);
+
+	/**
+	 * Like {@link #getDouble(ServerPlayer, String, double)}, preferring the lowest matching value when multiple
+	 * values appear on the same rank (ideal for sub-second warmups and cooldowns).
+	 *
+	 * @since API version 10
+	 */
+	double getMinDouble(ServerPlayer player, String prefix, double defaultValue);
+
+	/** Like {@link #getMinDouble(ServerPlayer, String, double)} for a player UUID. @since API version 10 */
+	double getMinDouble(UUID player, String prefix, double defaultValue);
+
+	/** Returns the matched decimal value for {@code <prefix>.<number>} if present. @since API version 10 */
+	OptionalDouble findDouble(UUID player, String prefix);
 
 	/**
 	 * Resolves a string-suffixed permission node {@code <prefix>.<value>} from the player's rank chain (child rank

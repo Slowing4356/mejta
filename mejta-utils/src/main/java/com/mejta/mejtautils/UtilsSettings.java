@@ -24,6 +24,10 @@ public final class UtilsSettings {
 	// ---------------------------------------------------------------- invsee / ecsee
 	public static final Setting<Integer> INVSEE_REFRESH_TICKS = Setting.integer("invsee.refresh_ticks", 10, 1, 200)
 			.describedAs("How often the info row of /invsee and the status panel refresh, in ticks");
+	public static final Setting<Boolean> INVSEE_DEFAULT_EDIT = Setting.bool("invsee.default_edit", true)
+			.describedAs("Default /invsee <player> and /ecsee <player> to edit mode when the viewer has edit permission");
+	public static final Setting<Boolean> INVSEE_EDIT_IN_STAFFMODE = Setting.bool("invsee.edit_in_staffmode", true)
+			.describedAs("Allow staff in /staffmode to edit online inventories and ender chests when they have edit permission");
 	public static final Setting<Boolean> OFFLINE_VIEW = Setting.bool("invsee.offline.enabled", true)
 			.describedAs("Allow viewing offline players' saved inventories and ender chests (read-only)");
 	public static final Setting<Boolean> OFFLINE_EDIT = Setting.bool("invsee.offline.edit", false).experimental()
@@ -106,7 +110,7 @@ public final class UtilsSettings {
 
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(OP_BYPASS,
-					INVSEE_REFRESH_TICKS, OFFLINE_VIEW, OFFLINE_EDIT, OFFLINE_BACKUPS,
+					INVSEE_REFRESH_TICKS, INVSEE_DEFAULT_EDIT, INVSEE_EDIT_IN_STAFFMODE, OFFLINE_VIEW, OFFLINE_EDIT, OFFLINE_BACKUPS,
 					VANISH_PICKUP, VANISH_MOB_TARGETING, VANISH_NIGHT_VISION, VANISH_FLIGHT_SPEED, VANISH_SILENT_CONTAINERS,
 					VANISH_PERSIST, VANISH_HIDE_SERVER_LIST, VANISH_FAKE_PRESENCE, VANISH_BLOCK_GAME_EVENTS, VANISH_FILTER_SOUNDS,
 					FREEZE_MOVEMENT, FREEZE_DROP, FREEZE_BREAK, FREEZE_PLACE, FREEZE_INTERACT, FREEZE_ATTACK, FREEZE_COMMANDS,

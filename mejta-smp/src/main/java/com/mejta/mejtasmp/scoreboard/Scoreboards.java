@@ -115,6 +115,7 @@ public final class Scoreboards {
 			sidebar.show(player, title, SidebarLines.of(view, me, top, online));
 		}
 		TabList.update(server, config.get(SmpSettings.TAB_SCORE), book);
+		TabHeaderFooter.updateAll(server, config);
 	}
 
 	/** Settings changed or the server started: the player list score follows {@code scoreboard.tab_list}. */

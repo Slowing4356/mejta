@@ -1,6 +1,9 @@
 package com.mejta.mejtaqol.enderchest;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.core.BlockPos;
@@ -9,6 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
+import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
@@ -18,14 +22,16 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
+import com.mejta.mejtacore.api.enderchest.EnderChestProvider;
 import com.mejta.mejtaqol.MejtaQoL;
 import com.mejta.mejtaqol.util.Msg;
 
 /**
  * Coordinates expanded 3..6 row Ender Chests for both {@code /ec} ({@code /enderchest}) and physical
- * Ender Chest blocks, backed by {@link EnderChestStorage}.
+ * Ender Chest blocks, backed by {@link EnderChestStorage}, and exposes them to other addons via
+ * MejtaCore's {@link EnderChestProvider}.
  */
-public final class EnderChestManager {
+public final class EnderChestManager implements EnderChestProvider {
 	public static final String ROWS_PERMISSION_PREFIX = "mejtaqol.enderchest.rows";
 
 	private final EnderChestStorage storage;
@@ -119,5 +125,50 @@ public final class EnderChestManager {
 
 	public void reset() {
 		storage.clear();
+	}
+
+	// ---------------------------------------------------------------- EnderChestProvider
+
+	@Override
+	public int rows(MinecraftServer server, UUID uuid) {
+		int permitted = ExpandedEnderChest.clampRows(
+				MejtaCoreAPI.permissions().getInt(uuid, ROWS_PERMISSION_PREFIX, ExpandedEnderChest.MIN_ROWS));
+		int highestOccupied = server == null
+				? 0
+				: ExpandedEnderChest.highestOccupiedExtraRow(storage.peekOrRead(server.registryAccess(), uuid));
+		return ExpandedEnderChest.effectiveRows(permitted, highestOccupied);
+	}
+
+	@Override
+	public Container liveContainer(ServerPlayer target) {
+		MinecraftServer server = target.level().getServer();
+		PlayerEnderChestContainer vanilla = target.getEnderChestInventory();
+		NonNullList<ItemStack> extra = storage.load(server.registryAccess(), target.getUUID());
+		int permitted = permittedRows(target);
+		int effective = ExpandedEnderChest.effectiveRows(permitted, ExpandedEnderChest.highestOccupiedExtraRow(extra));
+		Runnable saveNow = () -> storage.save(server.registryAccess(), target.getUUID());
+		return new ExpandedEnderChest.CombinedContainer(vanilla, extra, effective, saveNow);
+	}
+
+	@Override
+	public List<ItemStack> loadOfflineExtra(MinecraftServer server, UUID uuid) {
+		NonNullList<ItemStack> extra = storage.peekOrRead(server.registryAccess(), uuid);
+		List<ItemStack> result = new ArrayList<>(ExpandedEnderChest.EXTRA_SLOTS);
+		for (int i = 0; i < ExpandedEnderChest.EXTRA_SLOTS; i++) {
+			result.add(extra.get(i).copy());
+		}
+		return result;
+	}
+
+	@Override
+	public void saveOfflineExtra(MinecraftServer server, UUID uuid, List<ItemStack> extraSlots) {
+		storage.saveExternal(server.registryAccess(), uuid, extraSlots);
+	}
+
+	@Override
+	public void flush(MinecraftServer server, UUID uuid) {
+		if (server != null && uuid != null) {
+			storage.save(server.registryAccess(), uuid);
+		}
 	}
 }

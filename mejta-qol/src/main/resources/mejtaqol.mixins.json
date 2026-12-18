@@ -4,8 +4,12 @@
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
 		"AfkTabListMixin",
+		"AnvilColorMixin",
+		"CrawlPoseMixin",
+		"DeathMessageMixin",
 		"MsgCommandInvoker",
-		"MsgCommandMixin"
+		"MsgCommandMixin",
+		"SignColorMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

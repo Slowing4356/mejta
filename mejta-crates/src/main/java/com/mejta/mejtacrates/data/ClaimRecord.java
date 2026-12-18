@@ -10,7 +10,8 @@ import com.google.gson.JsonObject;
 
 /**
  * Per-player record of recurring rank key claims, stored in {@code claims/<uuid>}.
- * Tracks the last claimed timestamp (epoch millis) for each tier ({@code basic}, {@code plus}, {@code nitro}).
+ * Tracks the last claimed timestamp (epoch millis) keyed by crate ID (case-insensitive), so upgrading
+ * to a higher rank with a shorter cooldown immediately applies to the existing timer for that crate.
  */
 public record ClaimRecord(Map<String, Long> lastClaimedMillis) {
 	public static final long MILLIS_PER_HOUR = 3_600_000L;

@@ -68,8 +68,10 @@ class KeyAllSchedulerTest {
 			assertTrue(keys.add(s.key()), "duplicate " + s.key());
 			assertFalse(s.description().isBlank(), s.key());
 		}
-		assertEquals("basic", CratePermissions.CLAIM_BASIC.defaultRankId());
-		assertEquals("plus", CratePermissions.CLAIM_PLUS.defaultRankId());
-		assertEquals("nitro", CratePermissions.CLAIM_NITRO.defaultRankId());
+		assertEquals(2, CrateSettings.SPEC.version());
+		assertTrue(CrateSettings.SPEC.rawSections().containsKey(CrateSettings.CLAIMS_SECTION));
+		assertTrue(CrateSettings.SPEC.migrationFrom(1).isPresent());
+		assertEquals("mejtacrates.claim", CratePermissions.CLAIM.node());
+		assertEquals(3, CrateSettings.claims(null).size());
 	}
 }

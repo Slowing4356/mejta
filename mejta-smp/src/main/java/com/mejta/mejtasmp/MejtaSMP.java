@@ -29,6 +29,7 @@ import com.mejta.mejtasmp.afk.AfkProtection;
 import com.mejta.mejtasmp.antialt.AntiAlt;
 import com.mejta.mejtasmp.scoreboard.ScoreMenus;
 import com.mejta.mejtasmp.scoreboard.Scoreboards;
+import com.mejta.mejtasmp.scoreboard.TabHeaderFooter;
 import com.mejta.mejtasmp.stats.StatBook;
 import com.mejta.mejtasmp.util.ScopedDataStore;
 import com.mejta.mejtasmp.world.Dimensions;
@@ -68,6 +69,7 @@ public final class MejtaSMP implements MejtaAddon {
 					antiAlt = new AntiAlt(config, store);
 					XpClumps.init(config, log);
 					XaeroControl.init(config);
+					TabHeaderFooter.init(config);
 					ScoreMenus.register();
 					MejtaCoreAPI.registerServerCommands(ID, (root, buildContext) -> root
 							.then(Commands.literal("status")
@@ -166,10 +168,13 @@ public final class MejtaSMP implements MejtaAddon {
 		MejtaCoreAPI.ranks().addRankListener((uuid, before, after) -> {
 			MinecraftServer srv = server;
 			if (srv != null) {
-				ServerPlayer live = srv.getPlayerList().getPlayer(uuid);
-				if (live != null) {
-					XaeroControl.apply(live, config);
-				}
+				srv.execute(() -> {
+					ServerPlayer live = srv.getPlayerList().getPlayer(uuid);
+					if (live != null) {
+						XaeroControl.apply(live, config);
+						TabHeaderFooter.updatePlayer(live, srv, config);
+					}
+				});
 			}
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {

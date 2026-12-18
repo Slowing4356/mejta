@@ -84,6 +84,41 @@ public record Inbound(String userId, String name, String content, Reply reply, L
 		return Optional.of(new Inbound(userId, name, content, reply, attachments));
 	}
 
+	/**
+	 * Returns {@code true} if {@code d} is a non-bot user {@code MESSAGE_CREATE} in the configured chat channel
+	 * that arrived with empty {@code content}, no {@code attachments}, no {@code embeds}, and no stickers —
+	 * the classic symptom of Discord's Privileged {@code Message Content Intent} being disabled.
+	 */
+	public static boolean looksLikeMissingMessageContentIntent(JsonObject d, String channelId, String botUserId) {
+		if (d == null || channelId == null || channelId.isEmpty() || !channelId.equals(string(d, "channel_id"))) {
+			return false;
+		}
+		if (d.has("webhook_id") && !d.get("webhook_id").isJsonNull()) {
+			return false;
+		}
+		if (d.has("type") && !isUserMessageType(d.get("type").getAsInt())) {
+			return false;
+		}
+		JsonObject author = object(d, "author");
+		if (author == null) {
+			return false;
+		}
+		String userId = string(author, "id");
+		if (userId.isEmpty() || userId.equals(botUserId) || bool(author, "bot") || bool(author, "system")) {
+			return false;
+		}
+		if (!string(d, "content").isBlank()) {
+			return false;
+		}
+		return !hasNonEmptyArray(d, "attachments")
+				&& !hasNonEmptyArray(d, "embeds")
+				&& !hasNonEmptyArray(d, "sticker_items");
+	}
+
+	private static boolean hasNonEmptyArray(JsonObject obj, String key) {
+		return obj.has(key) && obj.get(key).isJsonArray() && !obj.getAsJsonArray(key).isEmpty();
+	}
+
 	private static String displayName(JsonObject member, JsonObject author) {
 		String name = string(member, "nick");
 		if (name.isEmpty()) {

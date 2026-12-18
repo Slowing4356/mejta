@@ -26,6 +26,9 @@ public final class QolSettings {
 	/** @since 2.0.0 */
 	public static final Setting<Integer> WARMUP_SHORT_SECONDS = Setting.integer("teleport.warmup_short_seconds", 1, 0, 60)
 			.describedAs("Reduced teleport wait for players with mejtaqol.teleport.warmup.short (unless overridden by mejtaqol.teleport.warmup.<n>)");
+	/** @since 2.1.0 */
+	public static final Setting<Integer> WARMUP_SHORT_MILLIS = Setting.integer("teleport.warmup_short_millis", 1000, 0, 60_000)
+			.describedAs("Reduced teleport wait in milliseconds for players with mejtaqol.teleport.warmup.short (unless overridden by mejtaqol.teleport.warmup.<n>)");
 	public static final Setting<Boolean> CANCEL_ON_MOVE = Setting.bool("teleport.cancel_on_move", true)
 			.describedAs("Moving during the wait cancels the teleport (looking around is allowed)");
 	public static final Setting<Boolean> CANCEL_ON_DAMAGE = Setting.bool("teleport.cancel_on_damage", true)
@@ -139,6 +142,27 @@ public final class QolSettings {
 	/** @since 2.0.0 */
 	public static final Setting<Boolean> CONDENSE_ENABLED = Setting.bool("condense.enabled", true)
 			.describedAs("/condense: compact ingots, gems and similar materials in your inventory into storage blocks");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> CRAWL_ENABLED = Setting.bool("crawl.enabled", true)
+			.describedAs("/crawl: toggle 1-block crawl pose anywhere on land");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> GLOW_ENABLED = Setting.bool("glow.enabled", true)
+			.describedAs("/glow: toggle cosmetic glowing outline");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> RENAME_ENABLED = Setting.bool("rename.enabled", true)
+			.describedAs("/rename: rename the held item in your main hand without anvil XP");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> SIGN_COLOR_ENABLED = Setting.bool("cosmetics.sign_color.enabled", true)
+			.describedAs("Allow players with mejtaqol.sign.color to use color codes on signs");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> ANVIL_COLOR_ENABLED = Setting.bool("cosmetics.anvil_color.enabled", true)
+			.describedAs("Allow players with mejtaqol.anvil.color to use color codes when renaming items in an anvil");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> DEATHMSG_ENABLED = Setting.bool("deathmsg.enabled", true)
+			.describedAs("/deathmsg: let permitted players set a custom death message");
+	/** @since 2.1.0 */
+	public static final Setting<Boolean> TRAIL_ENABLED = Setting.bool("trail.enabled", true)
+			.describedAs("/trail: let permitted players equip a subtle cosmetic particle trail");
 
 	// ---------------------------------------------------------------- AFK
 	public static final Setting<Boolean> AFK_ENABLED = Setting.bool("afk.enabled", true)
@@ -162,8 +186,8 @@ public final class QolSettings {
 			.validatedBy(text -> Templates.valid(text, 256))
 			.describedAs("Join greeting. Placeholders: {player}, {online}. & colour codes allowed");
 	public static final Setting<String> FIRST_JOIN_TEXT = Setting.string("motd.first_join_broadcast", "&e{player} joined for the first time. Welcome!")
-			.validatedBy(text -> Templates.valid(text, 256))
-			.describedAs("Told to everyone when a player joins for the first time (if motd.enabled). Placeholders: {player}");
+			.validatedBy(text -> Templates.validOrEmpty(text, 256))
+			.describedAs("Told to everyone when a player joins for the first time (if motd.enabled; empty string disables broadcast). Placeholders: {player}");
 	public static final Setting<Boolean> DEATH_COORDINATES = Setting.bool("death.coordinates", true)
 			.describedAs("Tell a player privately where they died");
 
@@ -187,7 +211,7 @@ public final class QolSettings {
 				data.remove("rtp.cooldown_seconds_gold");
 			})
 			.add(OP_BYPASS,
-					WARMUP_SECONDS, WARMUP_SHORT_SECONDS, CANCEL_ON_MOVE, CANCEL_ON_DAMAGE, CROSS_DIMENSION,
+					WARMUP_SECONDS, WARMUP_SHORT_SECONDS, WARMUP_SHORT_MILLIS, CANCEL_ON_MOVE, CANCEL_ON_DAMAGE, CROSS_DIMENSION,
 					TPA_ENABLED, TPAHERE_ENABLED, TPA_TIMEOUT, TPA_COOLDOWN,
 					HOMES_ENABLED, HOMES_MAX, HOMES_MAX_EXTRA, HOMES_COOLDOWN, HOMES_BLOCKED_DIMENSIONS, HOMES_MENU,
 					BACK_ENABLED, BACK_ON_DEATH, BACK_COOLDOWN,
@@ -197,6 +221,7 @@ public final class QolSettings {
 					ENDERCHEST_ENABLED, SHULKER_HAND_ENABLED, WORKBENCH_ENABLED, ANVIL_ENABLED, STONECUTTER_ENABLED, GRINDSTONE_ENABLED,
 					SMITHING_ENABLED, LOOM_ENABLED, CARTOGRAPHY_ENABLED, TRASH_ENABLED,
 					HAT_ENABLED, SIT_ENABLED, NICK_ENABLED, NICK_MAX_LENGTH, CONDENSE_ENABLED,
+					CRAWL_ENABLED, GLOW_ENABLED, RENAME_ENABLED, SIGN_COLOR_ENABLED, ANVIL_COLOR_ENABLED, DEATHMSG_ENABLED, TRAIL_ENABLED,
 					AFK_ENABLED, AFK_BROADCAST, AFK_TAB_LIST, AFK_KICK_MINUTES, AFK_KICK_MESSAGE,
 					REPLY_ENABLED, MOTD_ENABLED, MOTD_TEXT, FIRST_JOIN_TEXT, DEATH_COORDINATES)
 			.build();

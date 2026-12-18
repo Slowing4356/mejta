@@ -18,6 +18,9 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -117,6 +120,42 @@ public final class RoleSyncService {
 			}
 		}
 		return map;
+	}
+
+	/**
+	 * Parses a structured JSON object ({@code sync.role_map}) mapping Discord role snowflake IDs to
+	 * lowercase MejtaCore rank IDs, e.g. {@code {"123456789": "plus", "987654321": "vip"}}.
+	 */
+	public static Map<String, String> parseRoleMapJson(JsonElement raw) {
+		Map<String, String> map = new LinkedHashMap<>();
+		if (raw == null || !raw.isJsonObject()) {
+			return map;
+		}
+		JsonObject obj = raw.getAsJsonObject();
+		for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+			if (entry.getKey() == null || entry.getValue() == null || !entry.getValue().isJsonPrimitive()
+					|| !entry.getValue().getAsJsonPrimitive().isString()) {
+				continue;
+			}
+			String roleId = entry.getKey().strip();
+			String rankId = entry.getValue().getAsString().strip().toLowerCase(Locale.ROOT);
+			if (!roleId.isEmpty() && WebhookUrls.isSnowflakeOrEmpty(roleId) && Rank.ID_PATTERN.matcher(rankId).matches()) {
+				map.put(roleId, rankId);
+			}
+		}
+		return map;
+	}
+
+	/**
+	 * Merges legacy {@code sync.role_mappings} string entries with structured {@code sync.role_map} JSON object
+	 * entries; {@code sync.role_map} takes priority if both define the same Discord role ID.
+	 */
+	public static Map<String, String> mergeMappings(String legacyMappings, Optional<JsonElement> roleMapJson) {
+		Map<String, String> merged = new LinkedHashMap<>(parseMappings(legacyMappings));
+		if (roleMapJson != null && roleMapJson.isPresent()) {
+			merged.putAll(parseRoleMapJson(roleMapJson.get()));
+		}
+		return merged;
 	}
 
 	/** Validates {@code sync.role_mappings}: empty, or comma-separated {@code snowflake=rankId} pairs. */

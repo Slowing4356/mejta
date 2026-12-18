@@ -181,6 +181,14 @@ public final class AcSettings {
 	public static final Setting<Double> HORSE_SPEED_TOLERANCE = Setting.decimal("checks.vehicle.horse.speed_tolerance", 0.06, 0.0, 1.0)
 			.describedAs("Blocks per tick a mount may move beyond its speed limit (entity pushing, rounding) before a tick counts as suspicious");
 
+	// ---------------------------------------------------------------- compat
+	public static final Setting<Boolean> COMPAT_FALLINGTREE_ENABLED = Setting.bool("compat.fallingtree.enabled", true)
+			.describedAs("Exempt FallingTree multi-block tree-felling breaks from interaction.fast_break so nuker detection stays strict without flagging large trees");
+	public static final Setting<Boolean> COMPAT_CARRYON_ENABLED = Setting.bool("compat.carryon.enabled", true)
+			.describedAs("Account for CarryOn carrying slowness transitions and pickup/place interactions in movement.speed and interaction.block_reach");
+	public static final Setting<Double> COMPAT_CARRYON_REACH_BONUS = Setting.decimal("compat.carryon.reach_bonus", 0.75, 0.0, 2.0)
+			.describedAs("Extra reach allowance (blocks) for CarryOn pickup/place interactions while carrying");
+
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(ENABLED, LOG_LEVEL,
 					DECAY_PER_MINUTE,
@@ -201,7 +209,8 @@ public final class AcSettings {
 					JUMP_ENABLED, JUMP_KICK_VL,
 					BOAT_FLY_ENABLED, BOAT_FLY_KICK_VL,
 					ELYTRA_ENABLED, ELYTRA_KICK_VL, ELYTRA_TOLERANCE,
-					HORSE_ENABLED, HORSE_KICK_VL, HORSE_SPEED_TOLERANCE)
+					HORSE_ENABLED, HORSE_KICK_VL, HORSE_SPEED_TOLERANCE,
+					COMPAT_FALLINGTREE_ENABLED, COMPAT_CARRYON_ENABLED, COMPAT_CARRYON_REACH_BONUS)
 			.build();
 
 	private AcSettings() {

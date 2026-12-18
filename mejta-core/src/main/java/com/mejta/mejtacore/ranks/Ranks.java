@@ -163,7 +163,7 @@ public final class Ranks implements RankService {
 		if (direct.isPresent()) {
 			return direct;
 		}
-		String mapped = RankRecord.mapLegacyId(id.toLowerCase(Locale.ROOT), defaultRankId);
+		String mapped = RankRecord.mapLegacyId(id.toLowerCase(Locale.ROOT), ordered, defaultRankId);
 		return findRank(mapped);
 	}
 
@@ -278,7 +278,21 @@ public final class Ranks implements RankService {
 	public Optional<RankRecord> record(UUID player) {
 		return cache.computeIfAbsent(player, id -> {
 			try {
-				return store().read(DataStore.playerKey(FOLDER, id)).flatMap(RankRecord::fromJson);
+				Optional<RankRecord> loaded = store().read(DataStore.playerKey(FOLDER, id)).flatMap(RankRecord::fromJson);
+				if (loaded.isPresent()) {
+					RankRecord rec = loaded.get();
+					if (findRank(rec.rankId()).isEmpty()) {
+						String migrated = RankRecord.mapLegacyId(rec.rankId(), ordered, defaultRankId);
+						if (!migrated.equals(rec.rankId()) && findRank(migrated).isPresent()) {
+							RankRecord updated = new RankRecord(migrated, rec.name(), rec.source(), rec.sinceMillis());
+							store().write(DataStore.playerKey(FOLDER, id), updated.toJson());
+							MejtaLog.CORE.info("[ranks] Auto-migrated legacy rank '{}' -> '{}' for {} ({})",
+									rec.rankId(), migrated, rec.name().isEmpty() ? id : rec.name(), id);
+							return Optional.of(updated);
+						}
+					}
+				}
+				return loaded;
 			} catch (RuntimeException e) {
 				Diagnostics.error(MejtaCore.MOD_ID, "Could not read the rank of " + id, e);
 				return Optional.empty();

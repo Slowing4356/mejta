@@ -1,13 +1,22 @@
 package com.mejta.mejtacrates;
 
+import java.util.List;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+
+import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.config.ConfigSpec;
 import com.mejta.mejtacore.api.config.Setting;
+import com.mejta.mejtacrates.data.ClaimTier;
 
 /**
  * MejtaCrates' settings, in {@code config/mejta/mejtacrates.json} and MejtaCore's settings editor. Keys are
  * stable. The crates themselves are not settings: they are edited with {@code /crates admin} (see the README).
  */
 public final class CrateSettings {
+	public static final String CLAIMS_SECTION = "claims";
+
 	public static final Setting<Boolean> ANIMATION = Setting.bool("open.animation", true)
 			.describedAs("Opening a crate spins its rewards in a menu before showing the prize. Off: the prize is given at once");
 	public static final Setting<Integer> ANIMATION_TICKS = Setting.integer("open.animation_ticks", 80, 20, 200)
@@ -26,27 +35,9 @@ public final class CrateSettings {
 			.describedAs("Record every opening and its prize in MejtaCore's audit log (giving and taking keys is always recorded)");
 
 	public static final Setting<Boolean> CLAIM_ENABLED = Setting.bool("claim.enabled", true)
-			.describedAs("Allow players with rank claim permissions to claim recurring crate keys with /crates claim");
-	public static final Setting<String> CLAIM_BASIC_CRATE = Setting.string("claim.basic.crate", "example")
-			.describedAs("Crate ID granted by the Basic recurring key claim");
-	public static final Setting<Integer> CLAIM_BASIC_AMOUNT = Setting.integer("claim.basic.amount", 1, 0, 64)
-			.describedAs("Number of keys granted by the Basic recurring key claim (0 disables this tier)");
-	public static final Setting<Integer> CLAIM_BASIC_COOLDOWN_HOURS = Setting.integer("claim.basic.cooldown_hours", 168, 1, 8760)
-			.describedAs("Hours between Basic recurring key claims (168 = 7 days)");
-	public static final Setting<String> CLAIM_PLUS_CRATE = Setting.string("claim.plus.crate", "example")
-			.describedAs("Crate ID granted by the Plus recurring key claim");
-	public static final Setting<Integer> CLAIM_PLUS_AMOUNT = Setting.integer("claim.plus.amount", 2, 0, 64)
-			.describedAs("Number of keys granted by the Plus recurring key claim (0 disables this tier)");
-	public static final Setting<Integer> CLAIM_PLUS_COOLDOWN_HOURS = Setting.integer("claim.plus.cooldown_hours", 168, 1, 8760)
-			.describedAs("Hours between Plus recurring key claims (168 = 7 days)");
-	public static final Setting<String> CLAIM_NITRO_CRATE = Setting.string("claim.nitro.crate", "example")
-			.describedAs("Crate ID granted by the Nitro recurring key claim");
-	public static final Setting<Integer> CLAIM_NITRO_AMOUNT = Setting.integer("claim.nitro.amount", 3, 0, 64)
-			.describedAs("Number of keys granted by the Nitro recurring key claim (0 disables this tier)");
-	public static final Setting<Integer> CLAIM_NITRO_COOLDOWN_HOURS = Setting.integer("claim.nitro.cooldown_hours", 168, 1, 8760)
-			.describedAs("Hours between Nitro recurring key claims (168 = 7 days)");
+			.describedAs("Allow players with matching ranks or claim permissions to claim recurring crate keys with /crates claim");
 	public static final Setting<Boolean> CLAIM_PHYSICAL = Setting.bool("claim.physical", false)
-			.describedAs("Give physical key items from /crates claim instead of virtual keys");
+			.describedAs("Default delivery mode for /crates claim: give physical key items instead of virtual keys (can be overridden per claim entry)");
 
 	public static final Setting<Boolean> KEYALL_ENABLED = Setting.bool("keyall.enabled", false)
 			.describedAs("Automatically run scheduled key-all events for all online players");
@@ -63,16 +54,44 @@ public final class CrateSettings {
 	public static final Setting<String> KEYALL_BROADCAST_MESSAGE = Setting.string("keyall.broadcast_message", "Key-all in {time}!")
 			.describedAs("Broadcast format for key-all countdown reminders ({time} is replaced with the remaining time)");
 
-	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
+	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
 			.add(ANIMATION, ANIMATION_TICKS, SOUNDS, OPEN_FROM_MENU, PHYSICAL_OPEN_ANYWHERE, NOTIFY_KEYS, BROADCAST_CHANCE, AUDIT_OPENINGS,
-					CLAIM_ENABLED, CLAIM_BASIC_CRATE, CLAIM_BASIC_AMOUNT, CLAIM_BASIC_COOLDOWN_HOURS,
-					CLAIM_PLUS_CRATE, CLAIM_PLUS_AMOUNT, CLAIM_PLUS_COOLDOWN_HOURS,
-					CLAIM_NITRO_CRATE, CLAIM_NITRO_AMOUNT, CLAIM_NITRO_COOLDOWN_HOURS,
-					CLAIM_PHYSICAL,
+					CLAIM_ENABLED, CLAIM_PHYSICAL,
 					KEYALL_ENABLED, KEYALL_INTERVAL_MINUTES, KEYALL_COUNTDOWN_MINUTES, KEYALL_CRATE, KEYALL_AMOUNT, KEYALL_PHYSICAL,
 					KEYALL_BROADCAST_MESSAGE)
+			.rawSection(CLAIMS_SECTION, CrateSettings::defaultClaimsJson)
+			.migration(1, data -> {
+				data.remove("claim.basic.crate");
+				data.remove("claim.basic.amount");
+				data.remove("claim.basic.cooldown_hours");
+				data.remove("claim.plus.crate");
+				data.remove("claim.plus.amount");
+				data.remove("claim.plus.cooldown_hours");
+				data.remove("claim.nitro.crate");
+				data.remove("claim.nitro.amount");
+				data.remove("claim.nitro.cooldown_hours");
+			})
 			.build();
 
 	private CrateSettings() {
+	}
+
+	/** Default {@code claims} JSON array for fresh installs and v1->v2 upgrades. */
+	public static JsonElement defaultClaimsJson() {
+		JsonArray array = new JsonArray();
+		array.add(new ClaimTier("basic", "basic", null, "example", 1, 168, null).toJson());
+		array.add(new ClaimTier("plus", "plus", null, "example", 2, 168, null).toJson());
+		array.add(new ClaimTier("nitro", "nitro", null, "example", 3, 168, null).toJson());
+		return array;
+	}
+
+	/** Reads the configured {@code claims} tiers from {@code config}, falling back to defaults if absent. */
+	public static List<ClaimTier> claims(ConfigHandle config) {
+		if (config == null) {
+			return ClaimTier.parseList(defaultClaimsJson());
+		}
+		return config.raw(CLAIMS_SECTION)
+				.map(ClaimTier::parseList)
+				.orElseGet(() -> ClaimTier.parseList(defaultClaimsJson()));
 	}
 }

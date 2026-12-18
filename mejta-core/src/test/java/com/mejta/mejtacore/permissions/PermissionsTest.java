@@ -69,4 +69,15 @@ class PermissionsTest {
 		assertFalse(PermissionRegistry.byRankNode(UUID.randomUUID(), PermissionRegistry.ADMIN.node()));
 		assertTrue(PermissionRegistry.isProtectedCoreNode(PermissionRegistry.RANKS_MANAGE.node()));
 	}
+
+	@Test
+	void decimalPermissionsSupportSubSecondWarmups() {
+		Rank free = new Rank("free", "Free", "", "", 0, null, List.of("mejtaqol.teleport.warmup.3"));
+		Rank vip = new Rank("vip", "VIP", "", "", 20, "free", List.of("mejtaqol.teleport.warmup.1.5"));
+		Rank vipPlus = new Rank("vipplus", "VIP+", "", "", 30, "vip", List.of("mejtaqol.teleport.warmup.0.75"));
+
+		assertEquals(3.0, Permissions.resolveDouble(List.of(free), "mejtaqol.teleport.warmup", false).orElseThrow(), 1e-6);
+		assertEquals(1.5, Permissions.resolveDouble(List.of(vip, free), "mejtaqol.teleport.warmup", false).orElseThrow(), 1e-6);
+		assertEquals(0.75, Permissions.resolveDouble(List.of(vipPlus, vip, free), "mejtaqol.teleport.warmup", false).orElseThrow(), 1e-6);
+	}
 }

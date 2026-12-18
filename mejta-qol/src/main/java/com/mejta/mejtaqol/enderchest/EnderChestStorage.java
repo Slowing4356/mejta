@@ -5,6 +5,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +40,35 @@ public final class EnderChestStorage {
 	/** Loads (or returns the cached) 27 extra slots for {@code uuid}. */
 	public NonNullList<ItemStack> load(HolderLookup.Provider registries, UUID uuid) {
 		return cache.computeIfAbsent(uuid, id -> readFromDisk(registries, id));
+	}
+
+	/** Returns the cached 27 extra slots if loaded, otherwise reads a fresh copy from disk without caching. */
+	public NonNullList<ItemStack> peekOrRead(HolderLookup.Provider registries, UUID uuid) {
+		NonNullList<ItemStack> cached = cache.get(uuid);
+		if (cached != null) {
+			return cached;
+		}
+		return readFromDisk(registries, uuid);
+	}
+
+	/**
+	 * Writes up to 27 extra slots for {@code uuid} atomically to disk. If {@code uuid} is currently cached
+	 * (player online), updates the cached list in place so any open live container stays in sync.
+	 */
+	public synchronized void saveExternal(HolderLookup.Provider registries, UUID uuid, List<ItemStack> extraSlots) {
+		NonNullList<ItemStack> cached = cache.get(uuid);
+		NonNullList<ItemStack> target = cached != null
+				? cached
+				: NonNullList.withSize(ExpandedEnderChest.EXTRA_SLOTS, ItemStack.EMPTY);
+		for (int i = 0; i < ExpandedEnderChest.EXTRA_SLOTS; i++) {
+			ItemStack stack = (extraSlots != null && i < extraSlots.size() && extraSlots.get(i) != null)
+					? extraSlots.get(i).copy()
+					: ItemStack.EMPTY;
+			target.set(i, stack);
+		}
+		if (registries != null) {
+			writeToDisk(registries, uuid, target);
+		}
 	}
 
 	/** Saves {@code uuid}'s extra slots immediately if loaded. */

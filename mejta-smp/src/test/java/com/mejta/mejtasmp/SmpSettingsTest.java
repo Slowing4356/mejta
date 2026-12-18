@@ -21,8 +21,14 @@ class SmpSettingsTest {
 			assertFalse(s.description().isBlank(), s.key());
 			assertTrue(s.key().contains("."), "every key has a group prefix for the settings menu: " + s.key());
 		}
-		assertEquals(29, keys.size(), "a setting was added or removed: update the README's settings table");
+		assertEquals(32, keys.size(), "a setting was added or removed: update the README's settings table");
 		assertTrue(SmpSettings.DROPS_STACK.isExperimental(), "piles bigger than a stack are experimental");
+		assertEquals(false, SmpSettings.TAB_HEADER_FOOTER_ENABLED.defaultValue());
+		assertEquals("&6&lMEJTA SMP\\n&7Online: &f{online}/{max} &8| &7TPS: &a{tps}", SmpSettings.TAB_HEADER.defaultValue());
+		assertEquals("&7Ping: &b{ping}ms &8| &7Rank: {rank}", SmpSettings.TAB_FOOTER.defaultValue());
+		assertTrue(SmpSettings.TAB_HEADER.isValid(""));
+		assertFalse(SmpSettings.TAB_HEADER.isValid("x".repeat(257)));
+		assertFalse(SmpSettings.TAB_FOOTER.isValid("\u00a7aNo section sign"));
 		assertEquals(true, SmpSettings.XAERO_ENABLED.defaultValue());
 		assertEquals(true, SmpSettings.XAERO_DEFAULT_FAIRPLAY.defaultValue());
 		assertEquals(true, SmpSettings.XP_RESPECT_OTHER_CLUMP_MODS.defaultValue());

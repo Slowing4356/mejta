@@ -45,10 +45,13 @@ public final class Welcome {
 		player.sendSystemMessage(Component.literal(Templates.render(config.get(QolSettings.MOTD_TEXT),
 				Map.of("player", name, "online", String.valueOf(online)))));
 		if (firstJoin && !MejtaCoreAPI.presence().isHidden(player.getUUID())) {
-			Component line = Component.literal(Templates.render(config.get(QolSettings.FIRST_JOIN_TEXT), Map.of("player", name)));
-			for (ServerPlayer other : server.getPlayerList().getPlayers()) {
-				if (other != player) {
-					other.sendSystemMessage(line);
+			String firstJoinTemplate = config.get(QolSettings.FIRST_JOIN_TEXT);
+			if (firstJoinTemplate != null && !firstJoinTemplate.isEmpty()) {
+				Component line = Component.literal(Templates.render(firstJoinTemplate, Map.of("player", name)));
+				for (ServerPlayer other : server.getPlayerList().getPlayers()) {
+					if (other != player) {
+						other.sendSystemMessage(line);
+					}
 				}
 			}
 		}

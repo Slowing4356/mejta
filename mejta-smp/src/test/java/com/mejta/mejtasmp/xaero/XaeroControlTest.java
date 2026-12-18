@@ -130,4 +130,32 @@ class XaeroControlTest {
 				XaeroControl.WORLDMAP_NO_CAVE
 		), XaeroControl.computeCodes(worldOnly, true));
 	}
+
+	@Test
+	void instantRankUpgradeAndDowngradeAlwaysPrefixReset() {
+		XaeroPerms free = new XaeroPerms(true, false, false, false, false, false);
+		XaeroPerms plus = new XaeroPerms(true, true, true, true, false, false);
+		XaeroPerms nitro = new XaeroPerms(true, true, true, true, true, true);
+
+		// Upgrade: free -> plus -> nitro
+		List<String> freeCodes = XaeroControl.computeCodes(free, true);
+		List<String> plusCodes = XaeroControl.computeCodes(plus, true);
+		List<String> nitroCodes = XaeroControl.computeCodes(nitro, true);
+
+		assertEquals(XaeroControl.RESET, freeCodes.get(0));
+		assertEquals(XaeroControl.RESET, plusCodes.get(0));
+		assertEquals(XaeroControl.RESET, nitroCodes.get(0));
+
+		// Upgrade to nitro sends RESET only, unlocking radar and cave mode immediately.
+		assertEquals(List.of(XaeroControl.RESET), nitroCodes);
+
+		// Downgrade: nitro -> plus -> free re-applies RESET followed by restrictions.
+		assertTrue(plusCodes.contains(XaeroControl.MINIMAP_NO_PLAYER_RADAR));
+		assertTrue(plusCodes.contains(XaeroControl.MINIMAP_NO_CAVE));
+		assertTrue(plusCodes.contains(XaeroControl.WORLDMAP_NO_CAVE));
+
+		assertTrue(freeCodes.contains(XaeroControl.NO_WORLDMAP));
+		assertTrue(freeCodes.contains(XaeroControl.FAIRPLAY));
+		assertTrue(freeCodes.contains(XaeroControl.WORLDMAP_NO_CAVE));
+	}
 }

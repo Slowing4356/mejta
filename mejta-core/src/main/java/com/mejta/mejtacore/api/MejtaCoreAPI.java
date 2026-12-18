@@ -20,6 +20,7 @@ import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacore.api.audit.AuditService;
 import com.mejta.mejtacore.api.chat.ChatService;
 import com.mejta.mejtacore.api.economy.EconomyService;
+import com.mejta.mejtacore.api.enderchest.EnderChestService;
 import com.mejta.mejtacore.api.metrics.Metrics;
 import com.mejta.mejtacore.api.notify.NotificationService;
 import com.mejta.mejtacore.api.permission.MejtaPermission;
@@ -37,6 +38,7 @@ import com.mejta.mejtacore.commands.ServerCommands;
 import com.mejta.mejtacore.core.MejtaCore;
 import com.mejta.mejtacore.core.TickScheduler;
 import com.mejta.mejtacore.economy.Economy;
+import com.mejta.mejtacore.enderchest.EnderChests;
 import com.mejta.mejtacore.logging.MejtaLog;
 import com.mejta.mejtacore.metrics.MetricRegistry;
 import com.mejta.mejtacore.notify.NotificationBus;
@@ -90,13 +92,17 @@ import com.mejta.mejtacore.storage.RecordLogs;
  * Custom named ranks with inheritance, hex colors, gradients and tablist weights; the Permission Sync API
  * ({@link #permissions()}, {@code getInt}); per-rank view distance; chat formatting and custom join/leave messages
  * ({@link #chat()}); and priority queue soft slots.
+ *
+ * <h2>API version 10 (MejtaCore 2.1.0)</h2>
+ * Decimal permission scaling ({@code getDouble}/{@code getMinDouble}), unified rank permissions sync, automatic
+ * legacy rank file migration, and shared expanded Ender Chest service ({@link #enderChests()}).
  */
 public final class MejtaCoreAPI {
 	/**
 	 * Version of the public API contract. Incremented when the API changes in a way addons may need
 	 * to check for. Addons should prefer a {@code fabric.mod.json} version range on {@code mejtacore}.
 	 */
-	public static final int API_VERSION = 9;
+	public static final int API_VERSION = 10;
 
 	private MejtaCoreAPI() {
 	}
@@ -312,5 +318,15 @@ public final class MejtaCoreAPI {
 	 */
 	public static ChatService chat() {
 		return ChatManager.get();
+	}
+
+	/**
+	 * Shared expanded Ender Chest service (3–6 rows) so addons such as MejtaQoL and MejtaUtils interoperate
+	 * without depending on each other directly.
+	 *
+	 * @since API version 10
+	 */
+	public static EnderChestService enderChests() {
+		return EnderChests.get();
 	}
 }

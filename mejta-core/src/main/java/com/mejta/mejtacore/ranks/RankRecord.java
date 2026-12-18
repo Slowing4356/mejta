@@ -1,5 +1,6 @@
 package com.mejta.mejtacore.ranks;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -47,7 +48,42 @@ public record RankRecord(String rankId, String name, String source, long sinceMi
 		return Optional.of(new RankRecord(id, string(json, "name"), source.isEmpty() ? STAFF : source, millis));
 	}
 
-	/** Maps v1.10 legacy rank IDs ({@code member/bronze/silver/gold}) when they are not defined in the current config. */
+	/**
+	 * Maps v1.10 legacy rank IDs ({@code member/bronze/silver/gold}) to the configured custom rank hierarchy when
+	 * those legacy IDs are not defined in the current {@code mejtacore.json}.
+	 */
+	public static String mapLegacyId(String id, List<Rank> orderedAscending, String defaultRankId) {
+		if (id == null) {
+			return defaultRankId;
+		}
+		String lower = id.trim().toLowerCase(Locale.ROOT);
+		if (orderedAscending == null || orderedAscending.isEmpty()) {
+			return mapLegacyId(lower, defaultRankId);
+		}
+		return switch (lower) {
+			case "member" -> defaultRankId;
+			case "bronze" -> firstExisting(orderedAscending, "basic", "plus")
+					.orElse(orderedAscending.get(Math.min(1, orderedAscending.size() - 1)).id());
+			case "silver" -> firstExisting(orderedAscending, "plus", "vip")
+					.orElse(orderedAscending.get(Math.min(2, orderedAscending.size() - 1)).id());
+			case "gold" -> firstExisting(orderedAscending, "nitro", "vipplus")
+					.orElse(orderedAscending.getLast().id());
+			default -> lower;
+		};
+	}
+
+	private static Optional<String> firstExisting(List<Rank> ranks, String... candidates) {
+		for (String candidate : candidates) {
+			for (Rank r : ranks) {
+				if (r.id().equals(candidate)) {
+					return Optional.of(r.id());
+				}
+			}
+		}
+		return Optional.empty();
+	}
+
+	/** Legacy 2-arg helper kept for simple mapping without a custom rank list. */
 	public static String mapLegacyId(String id, String defaultRankId) {
 		return switch (id) {
 			case "member" -> defaultRankId;

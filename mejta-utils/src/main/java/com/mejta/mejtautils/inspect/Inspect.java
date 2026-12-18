@@ -27,6 +27,12 @@ import com.mejta.mejtautils.util.UtilsAudit;
 
 /** {@code /invsee}, {@code /ecsee}, {@code /status}: registered through MejtaCore. */
 public final class Inspect {
+	private enum Mode {
+		DEFAULT,
+		VIEW,
+		EDIT
+	}
+
 	private Inspect() {
 	}
 
@@ -40,73 +46,103 @@ public final class Inspect {
 							return 1;
 						}))
 				.then(Commands.argument("player", GameProfileArgument.gameProfile())
-						.executes(ctx -> inventory(ctx, false))
-						.then(Commands.literal("view").executes(ctx -> inventory(ctx, false)))
+						.executes(ctx -> inventory(ctx, Mode.DEFAULT))
+						.then(Commands.literal("view").executes(ctx -> inventory(ctx, Mode.VIEW)))
 						.then(Commands.literal("edit")
 								.requires(s -> MejtaCoreAPI.hasPermission(s, UtilsPermissions.INVSEE_EDIT)
 										|| MejtaCoreAPI.hasPermission(s, UtilsPermissions.INVSEE_OFFLINE_EDIT))
-								.executes(ctx -> inventory(ctx, true)))));
+								.executes(ctx -> inventory(ctx, Mode.EDIT)))));
 		MejtaCoreAPI.registerRootCommand(MejtaUtils.ID, "ecsee", (root, buildContext) -> root
 				.requires(MejtaCoreAPI.requires(UtilsPermissions.ECSEE_VIEW))
 				.then(Commands.argument("player", GameProfileArgument.gameProfile())
-						.executes(ctx -> enderChest(ctx, false))
-						.then(Commands.literal("view").executes(ctx -> enderChest(ctx, false)))
+						.executes(ctx -> enderChest(ctx, Mode.DEFAULT))
+						.then(Commands.literal("view").executes(ctx -> enderChest(ctx, Mode.VIEW)))
 						.then(Commands.literal("edit")
 								.requires(s -> MejtaCoreAPI.hasPermission(s, UtilsPermissions.ECSEE_EDIT)
 										|| MejtaCoreAPI.hasPermission(s, UtilsPermissions.INVSEE_OFFLINE_EDIT))
-								.executes(ctx -> enderChest(ctx, true)))));
+								.executes(ctx -> enderChest(ctx, Mode.EDIT)))));
 		MejtaCoreAPI.registerRootCommand(MejtaUtils.ID, "status", (root, buildContext) -> root
 				.requires(MejtaCoreAPI.requires(UtilsPermissions.STATUS_VIEW))
 				.then(Commands.argument("player", GameProfileArgument.gameProfile())
 						.executes(Inspect::status)));
 	}
 
-	private static int inventory(CommandContext<CommandSourceStack> ctx, boolean edit) throws CommandSyntaxException {
+	private static int inventory(CommandContext<CommandSourceStack> ctx, Mode mode) throws CommandSyntaxException {
 		CommandSourceStack source = ctx.getSource();
 		ServerPlayer viewer = source.getPlayerOrException();
 		Target target = Targets.single(ctx, "player");
-		if (!checkTarget(source, target, "invsee.open", edit)) {
+		if (!checkTarget(source, target, "invsee.open", mode == Mode.EDIT)) {
 			return 0;
 		}
 		if (target.online().isPresent()) {
 			ServerPlayer online = target.online().get();
-			if (edit && !require(source, target, UtilsPermissions.INVSEE_EDIT, "invsee.open")) {
-				return 0;
-			}
-			if (edit && MejtaUtils.staffMode().isActive(online.getUUID())) {
-				source.sendFailure(Component.literal(target.name() + " is in staff mode: their survival inventory is saved and cannot be edited."));
-				return 0;
-			}
-			if (edit && online == viewer) {
-				// The menu shows the viewer's own inventory below the target's: the same slots twice.
-				source.sendFailure(Component.literal("Your own inventory can only be viewed here; opening read-only."));
+			boolean edit;
+			if (mode == Mode.EDIT) {
+				if (!require(source, target, UtilsPermissions.INVSEE_EDIT, "invsee.open")) {
+					return 0;
+				}
+				if (MejtaUtils.staffMode().isActive(online.getUUID())) {
+					source.sendFailure(Component.literal(target.name() + " is in staff mode: their survival inventory is saved and cannot be edited."));
+					return 0;
+				}
+				edit = true;
+				if (online == viewer) {
+					// The menu shows the viewer's own inventory below the target's: the same slots twice.
+					source.sendFailure(Component.literal("Your own inventory can only be viewed here; opening read-only."));
+					edit = false;
+				} else if (!InspectMenu.mayEditAsViewer(viewer)) {
+					source.sendFailure(Component.literal("Editing while in staff mode is disabled (invsee.edit_in_staffmode); opening read-only."));
+					edit = false;
+				}
+			} else if (mode == Mode.DEFAULT) {
+				edit = MejtaUtils.config().get(UtilsSettings.INVSEE_DEFAULT_EDIT)
+						&& MejtaCoreAPI.hasPermission(source, UtilsPermissions.INVSEE_EDIT)
+						&& online != viewer
+						&& !MejtaUtils.staffMode().isActive(online.getUUID())
+						&& InspectMenu.mayEditAsViewer(viewer);
+			} else {
 				edit = false;
 			}
 			openInventory(viewer, online, edit);
 			return 1;
 		}
-		return openOffline(source, viewer, target, OfflineMenu.View.INVENTORY, edit);
+		return openOffline(source, viewer, target, OfflineMenu.View.INVENTORY, mode == Mode.EDIT);
 	}
 
-	private static int enderChest(CommandContext<CommandSourceStack> ctx, boolean edit) throws CommandSyntaxException {
+	private static int enderChest(CommandContext<CommandSourceStack> ctx, Mode mode) throws CommandSyntaxException {
 		CommandSourceStack source = ctx.getSource();
 		ServerPlayer viewer = source.getPlayerOrException();
 		Target target = Targets.single(ctx, "player");
-		if (!checkTarget(source, target, "ecsee.open", edit)) {
+		if (!checkTarget(source, target, "ecsee.open", mode == Mode.EDIT)) {
 			return 0;
 		}
 		if (target.online().isPresent()) {
-			if (edit && !require(source, target, UtilsPermissions.ECSEE_EDIT, "ecsee.open")) {
-				return 0;
-			}
-			if (edit && MejtaUtils.staffMode().isActive(target.id())) {
-				source.sendFailure(Component.literal(target.name() + " is in staff mode; their ender chest can only be viewed until it ends."));
-				return 0;
+			boolean edit;
+			if (mode == Mode.EDIT) {
+				if (!require(source, target, UtilsPermissions.ECSEE_EDIT, "ecsee.open")) {
+					return 0;
+				}
+				if (MejtaUtils.staffMode().isActive(target.id())) {
+					source.sendFailure(Component.literal(target.name() + " is in staff mode; their ender chest can only be viewed until it ends."));
+					return 0;
+				}
+				edit = true;
+				if (!InspectMenu.mayEditAsViewer(viewer)) {
+					source.sendFailure(Component.literal("Editing while in staff mode is disabled (invsee.edit_in_staffmode); opening read-only."));
+					edit = false;
+				}
+			} else if (mode == Mode.DEFAULT) {
+				edit = MejtaUtils.config().get(UtilsSettings.INVSEE_DEFAULT_EDIT)
+						&& MejtaCoreAPI.hasPermission(source, UtilsPermissions.ECSEE_EDIT)
+						&& !MejtaUtils.staffMode().isActive(target.id())
+						&& InspectMenu.mayEditAsViewer(viewer);
+			} else {
+				edit = false;
 			}
 			openEnderChest(viewer, target.online().get(), edit);
 			return 1;
 		}
-		return openOffline(source, viewer, target, OfflineMenu.View.ENDER_CHEST, edit);
+		return openOffline(source, viewer, target, OfflineMenu.View.ENDER_CHEST, mode == Mode.EDIT);
 	}
 
 	private static int status(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
@@ -192,6 +228,11 @@ public final class Inspect {
 	/** From menus and staff tools: permission-checked again here. Your own inventory is always view-only. */
 	public static void openInventory(ServerPlayer viewer, ServerPlayer target, boolean edit) {
 		edit = edit && viewer != target && !MejtaUtils.staffMode().isActive(target.getUUID());
+		if (edit && !InspectMenu.mayEditAsViewer(viewer)) {
+			viewer.sendSystemMessage(Component.literal("Editing while in staff mode is disabled (invsee.edit_in_staffmode); opening read-only.")
+					.withStyle(ChatFormatting.YELLOW));
+			edit = false;
+		}
 		if (!MejtaCoreAPI.hasPermission(viewer, edit ? UtilsPermissions.INVSEE_EDIT : UtilsPermissions.INVSEE_VIEW)
 				|| !Targets.mayActOn(viewer, target)) {
 			viewer.sendSystemMessage(Component.literal("You may not inspect " + target.getGameProfile().name() + ".").withStyle(ChatFormatting.RED));
@@ -203,6 +244,11 @@ public final class Inspect {
 
 	public static void openEnderChest(ServerPlayer viewer, ServerPlayer target, boolean edit) {
 		edit = edit && !MejtaUtils.staffMode().isActive(target.getUUID());
+		if (edit && !InspectMenu.mayEditAsViewer(viewer)) {
+			viewer.sendSystemMessage(Component.literal("Editing while in staff mode is disabled (invsee.edit_in_staffmode); opening read-only.")
+					.withStyle(ChatFormatting.YELLOW));
+			edit = false;
+		}
 		if (!MejtaCoreAPI.hasPermission(viewer, edit ? UtilsPermissions.ECSEE_EDIT : UtilsPermissions.ECSEE_VIEW)
 				|| !Targets.mayActOn(viewer, target)) {
 			viewer.sendSystemMessage(Component.literal("You may not inspect " + target.getGameProfile().name() + ".").withStyle(ChatFormatting.RED));

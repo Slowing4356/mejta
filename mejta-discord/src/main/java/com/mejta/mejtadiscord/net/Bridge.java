@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 
@@ -205,12 +206,20 @@ public final class Bridge implements AutoCloseable {
 	private void startGateway(String token, int intents) {
 		// A replaced client is closed outside the lock, so until then its callbacks are ignored here.
 		GatewayClient[] self = new GatewayClient[1];
+		AtomicBoolean warnedEmptyContent = new AtomicBoolean(false);
 		GatewayClient client = new GatewayClient(gatewayUrl, token, intents, http, redactor, log, new GatewayClient.Handler() {
 			@Override
 			public void onMessage(JsonObject message) {
 				GatewayClient g = gateway;
 				if (g != null && g == self[0]) {
-					Inbound.from(message, channelId, g.botUserId()).ifPresent(events::inbound);
+					String targetChannel = channelId;
+					Optional<Inbound> parsed = Inbound.from(message, targetChannel, g.botUserId());
+					if (parsed.isPresent()) {
+						events.inbound(parsed.get());
+					} else if (Inbound.looksLikeMissingMessageContentIntent(message, targetChannel, g.botUserId())
+							&& warnedEmptyContent.compareAndSet(false, true)) {
+						log.warn("Received an empty Discord message in the chat channel — 'Message Content Intent' appears to be disabled in the Discord Developer Portal (Bot -> Privileged Gateway Intents).");
+					}
 				}
 			}
 

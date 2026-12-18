@@ -2,10 +2,15 @@ package com.mejta.mejtacrates;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 import org.slf4j.Logger;
 
@@ -20,72 +25,26 @@ import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtacore.api.config.ConfigHandle;
-import com.mejta.mejtacore.api.config.Setting;
-import com.mejta.mejtacore.api.permission.MejtaPermission;
+import com.mejta.mejtacore.api.rank.Rank;
 import com.mejta.mejtacore.api.storage.DataStore;
 import com.mejta.mejtacrates.data.ClaimRecord;
+import com.mejta.mejtacrates.data.ClaimTier;
 import com.mejta.mejtacrates.data.Crate;
 
 /**
  * Handles recurring rank crate key claims ({@code /crates claim}).
  *
+ * <p>Claims are configured dynamically via the {@code claims} array in {@code config/mejta/mejtacrates.json}.
+ * Qualifying entries are grouped by crate so a higher rank cleanly overrides a lower rank's cooldown or amount
+ * for the same crate, while different crates remain independently claimable.
+ *
  * <p>Each player's claim timestamps are written synchronously with {@link DataStore#writeNow}
- * under {@code claims/<uuid>} <b>before</b> handing out any keys, so a server crash can never
+ * under {@code claims/<uuid>} (keyed by crate ID) <b>before</b> handing out any keys, so a server crash can never
  * duplicate a claim.
  */
 public final class ClaimService {
-	public enum Tier {
-		BASIC("basic", "Basic", CratePermissions.CLAIM_BASIC,
-				CrateSettings.CLAIM_BASIC_CRATE, CrateSettings.CLAIM_BASIC_AMOUNT, CrateSettings.CLAIM_BASIC_COOLDOWN_HOURS),
-		PLUS("plus", "Plus", CratePermissions.CLAIM_PLUS,
-				CrateSettings.CLAIM_PLUS_CRATE, CrateSettings.CLAIM_PLUS_AMOUNT, CrateSettings.CLAIM_PLUS_COOLDOWN_HOURS),
-		NITRO("nitro", "Nitro", CratePermissions.CLAIM_NITRO,
-				CrateSettings.CLAIM_NITRO_CRATE, CrateSettings.CLAIM_NITRO_AMOUNT, CrateSettings.CLAIM_NITRO_COOLDOWN_HOURS);
-
-		private final String id;
-		private final String displayName;
-		private final MejtaPermission permission;
-		private final Setting<String> crateSetting;
-		private final Setting<Integer> amountSetting;
-		private final Setting<Integer> cooldownHoursSetting;
-
-		Tier(String id, String displayName, MejtaPermission permission,
-				Setting<String> crateSetting, Setting<Integer> amountSetting, Setting<Integer> cooldownHoursSetting) {
-			this.id = id;
-			this.displayName = displayName;
-			this.permission = permission;
-			this.crateSetting = crateSetting;
-			this.amountSetting = amountSetting;
-			this.cooldownHoursSetting = cooldownHoursSetting;
-		}
-
-		public String id() {
-			return id;
-		}
-
-		public String displayName() {
-			return displayName;
-		}
-
-		public MejtaPermission permission() {
-			return permission;
-		}
-
-		public Setting<String> crateSetting() {
-			return crateSetting;
-		}
-
-		public Setting<Integer> amountSetting() {
-			return amountSetting;
-		}
-
-		public Setting<Integer> cooldownHoursSetting() {
-			return cooldownHoursSetting;
-		}
-	}
-
-	/** Summary of one tier's claim evaluation, used for both command feedback and unit tests. */
-	public record TierStatus(Tier tier, boolean granted, int amount, String crateName, long remainingMillis, String error) {
+	/** Summary of one claim evaluation, used for both command feedback and unit tests. */
+	public record TierStatus(ClaimTier tier, boolean granted, int amount, String crateName, long remainingMillis, String error) {
 	}
 
 	private final DataStore store;
@@ -120,39 +79,113 @@ public final class ClaimService {
 	}
 
 	/**
-	 * Attempts to mark {@code tier} claimed for {@code player} on disk if its cooldown has elapsed.
+	 * Attempts to mark {@code crateId} claimed for {@code player} on disk if its cooldown has elapsed.
 	 * Returns the updated record if ready and saved, or empty if still on cooldown.
 	 *
 	 * @throws IOException if the synchronous write failed (no keys should be handed out)
 	 */
-	public Optional<ClaimRecord> tryMarkClaimed(UUID player, String tierId, int cooldownHours) throws IOException {
+	public Optional<ClaimRecord> tryMarkClaimed(UUID player, String crateId, int cooldownHours) throws IOException {
 		long now = clock.getAsLong();
 		ClaimRecord current = load(player);
-		if (!current.isReady(tierId, cooldownHours, now)) {
+		if (!current.isReady(crateId, cooldownHours, now)) {
 			return Optional.empty();
 		}
-		ClaimRecord updated = current.withClaimed(tierId, now);
+		ClaimRecord updated = current.withClaimed(crateId, now);
 		saveNow(player, updated);
 		return Optional.of(updated);
 	}
 
 	/**
-	 * Runs {@code /crates claim} for {@code player}, granting every eligible tier whose cooldown has
+	 * Pure, testable resolver for effective recurring claims.
+	 *
+	 * <p>Finds all configured {@link ClaimTier} entries with {@code amount > 0} that the player qualifies for
+	 * (via custom/default permission node, {@code mejtacrates.claim.<rank>}, or rank inheritance
+	 * {@code atLeast(rank)}), then groups by crate ID (case-insensitive) and selects the single best entry per crate:
+	 * highest rank weight wins, breaking ties by highest {@code amount} and then shortest {@code cooldownHours}.
+	 */
+	public static List<ClaimTier> resolveEffectiveClaims(
+			List<ClaimTier> configuredTiers,
+			Predicate<String> hasPermission,
+			Predicate<String> hasRankAtLeast,
+			ToIntFunction<String> rankWeight) {
+		if (configuredTiers == null || configuredTiers.isEmpty()) {
+			return List.of();
+		}
+		Map<String, ClaimTier> bestByCrate = new LinkedHashMap<>();
+		for (ClaimTier tier : configuredTiers) {
+			if (tier == null || tier.amount() <= 0) {
+				continue;
+			}
+			if (!qualifies(tier, hasPermission, hasRankAtLeast)) {
+				continue;
+			}
+			String crateKey = tier.crate().toLowerCase(Locale.ROOT);
+			ClaimTier existing = bestByCrate.get(crateKey);
+			if (existing == null || isBetterOverride(tier, existing, rankWeight)) {
+				bestByCrate.put(crateKey, tier);
+			}
+		}
+		return List.copyOf(bestByCrate.values());
+	}
+
+	private static boolean qualifies(ClaimTier tier, Predicate<String> hasPermission, Predicate<String> hasRankAtLeast) {
+		if (hasPermission.test(tier.permission())) {
+			return true;
+		}
+		String defaultPerm = tier.defaultPermission();
+		if (!tier.permission().equals(defaultPerm) && hasPermission.test(defaultPerm)) {
+			return true;
+		}
+		if (tier.hasRank()) {
+			if (hasPermission.test(tier.rankPermission())) {
+				return true;
+			}
+			if (hasRankAtLeast.test(tier.rank())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isBetterOverride(ClaimTier candidate, ClaimTier existing, ToIntFunction<String> rankWeight) {
+		int candidateWeight = candidate.hasRank() ? rankWeight.applyAsInt(candidate.rank()) : Integer.MIN_VALUE;
+		int existingWeight = existing.hasRank() ? rankWeight.applyAsInt(existing.rank()) : Integer.MIN_VALUE;
+		if (candidateWeight != existingWeight) {
+			return candidateWeight > existingWeight;
+		}
+		if (candidate.amount() != existing.amount()) {
+			return candidate.amount() > existing.amount();
+		}
+		return candidate.cooldownHours() < existing.cooldownHours();
+	}
+
+	/** Resolves the effective recurring claims for an online player against MejtaCore ranks and permissions. */
+	public List<ClaimTier> resolveEffectiveClaims(ServerPlayer player) {
+		UUID playerId = player.getUUID();
+		return resolveEffectiveClaims(
+				CrateSettings.claims(config),
+				node -> MejtaCoreAPI.permissions().has(player, node),
+				rankId -> MejtaCoreAPI.ranks().atLeast(playerId, rankId),
+				rankId -> MejtaCoreAPI.ranks().findRank(rankId).map(Rank::weight).orElse(Integer.MIN_VALUE));
+	}
+
+	/**
+	 * Runs {@code /crates claim} for {@code player}, granting every effective crate claim whose cooldown has
 	 * elapsed and reporting both granted keys and any remaining cooldowns.
 	 *
-	 * @return number of tiers granted
+	 * @return number of crates granted
 	 */
 	public int claimFor(ServerPlayer player) {
 		if (!config.get(CrateSettings.CLAIM_ENABLED)) {
 			player.sendSystemMessage(Component.literal("Recurring key claims are currently disabled.").withStyle(ChatFormatting.RED));
 			return 0;
 		}
-		List<Tier> eligible = new ArrayList<>();
-		for (Tier tier : Tier.values()) {
-			if (MejtaCoreAPI.hasPermission(player, tier.permission())) {
-				eligible.add(tier);
-			}
+		List<ClaimTier> configured = CrateSettings.claims(config);
+		if (configured.isEmpty()) {
+			player.sendSystemMessage(Component.literal("No recurring key claims are configured.").withStyle(ChatFormatting.GRAY));
+			return 0;
 		}
+		List<ClaimTier> eligible = resolveEffectiveClaims(player);
 		if (eligible.isEmpty()) {
 			player.sendSystemMessage(Component.literal("You do not have permission to claim recurring rank crate keys.")
 					.withStyle(ChatFormatting.RED));
@@ -162,23 +195,17 @@ public final class ClaimService {
 		MinecraftServer server = player.level().getServer();
 		UUID playerId = player.getUUID();
 		String playerName = player.getGameProfile().name();
-		boolean physical = config.get(CrateSettings.CLAIM_PHYSICAL);
-		String kind = physical ? "physical" : "virtual";
+		boolean defaultPhysical = config.get(CrateSettings.CLAIM_PHYSICAL);
 		long now = clock.getAsLong();
 		ClaimRecord record = load(playerId);
 
 		List<TierStatus> granted = new ArrayList<>();
 		List<TierStatus> cooling = new ArrayList<>();
 		List<TierStatus> failed = new ArrayList<>();
-		int configuredTiers = 0;
 
-		for (Tier tier : eligible) {
-			int amount = config.get(tier.amountSetting());
-			if (amount <= 0) {
-				continue;
-			}
-			configuredTiers++;
-			String crateId = config.get(tier.crateSetting());
+		for (ClaimTier tier : eligible) {
+			int amount = tier.amount();
+			String crateId = tier.crate();
 			Optional<Crate> crateOpt = crateService.store().crate(crateId);
 			if (crateOpt.isEmpty()) {
 				log.warn("Recurring claim tier '{}' points to missing crate '{}'", tier.id(), crateId);
@@ -186,19 +213,21 @@ public final class ClaimService {
 				continue;
 			}
 			Crate crate = crateOpt.get();
-			int cooldownHours = config.get(tier.cooldownHoursSetting());
-			long remaining = record.remainingMillis(tier.id(), cooldownHours, now);
+			long remaining = record.remainingMillis(crate.id(), tier.cooldownHours(), now);
 			if (remaining > 0L) {
 				cooling.add(new TierStatus(tier, false, amount, crate.name(), remaining, ""));
 				continue;
 			}
 
+			boolean physical = tier.effectivePhysical(defaultPhysical);
+			String kind = physical ? "physical" : "virtual";
+
 			// Write the claim timestamp synchronously BEFORE handing out keys to prevent duplication.
-			ClaimRecord updated = record.withClaimed(tier.id(), now);
+			ClaimRecord updated = record.withClaimed(crate.id(), now);
 			try {
 				saveNow(playerId, updated);
 			} catch (IOException e) {
-				log.error("Could not save claim record for {} (tier {}); aborting grant", playerName, tier.id(), e);
+				log.error("Could not save claim record for {} (tier {}, crate {}); aborting grant", playerName, tier.id(), crate.id(), e);
 				MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCrates.ID, "claim.grant")
 						.actor(MejtaCoreAPI.actor(player))
 						.target(playerId, playerName)
@@ -234,10 +263,6 @@ public final class ClaimService {
 			}
 		}
 
-		if (configuredTiers == 0) {
-			player.sendSystemMessage(Component.literal("No recurring key claims are configured for your rank.").withStyle(ChatFormatting.GRAY));
-			return 0;
-		}
 		if (!granted.isEmpty()) {
 			MutableComponent msg = Component.literal("Claimed rank keys: ").withStyle(ChatFormatting.GREEN);
 			for (int i = 0; i < granted.size(); i++) {
@@ -245,7 +270,7 @@ public final class ClaimService {
 				if (i > 0) {
 					msg.append(Component.literal(", ").withStyle(ChatFormatting.GREEN));
 				}
-				msg.append(Component.literal(s.tier().displayName() + " (" + s.amount() + "x " + s.crateName() + ")")
+				msg.append(Component.literal(s.amount() + "x " + s.crateName())
 						.withStyle(ChatFormatting.GOLD));
 			}
 			msg.append(Component.literal(".").withStyle(ChatFormatting.GREEN));
@@ -256,7 +281,7 @@ public final class ClaimService {
 				player.sendSystemMessage(Component.literal("Your recurring crate keys are still on cooldown:").withStyle(ChatFormatting.YELLOW));
 			}
 			for (TierStatus s : cooling) {
-				player.sendSystemMessage(Component.literal("  " + s.tier().displayName() + ": ").withStyle(ChatFormatting.GOLD)
+				player.sendSystemMessage(Component.literal("  " + s.crateName() + ": ").withStyle(ChatFormatting.GOLD)
 						.append(Component.literal("ready in " + ClaimRecord.formatDuration(s.remainingMillis())).withStyle(ChatFormatting.GRAY)));
 			}
 		}

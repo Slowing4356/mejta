@@ -8,9 +8,10 @@ import com.google.gson.JsonElement;
 /**
  * Default quest pool written into {@code config/mejta/mejtaquests.json} on first run.
  *
- * <p>Covers mining, exploring biomes (Regions Unexplored + vanilla fallbacks), cooking/crafting meals
- * (Farmer's Delight + vanilla foods), and hunting mobs. Rewards invoke MejtaCrates keys by default
- * ({@code crates give {player} daily|weekly 1}), falling back to vanilla items if MejtaCrates is not active.
+ * <p>Covers mining, forestry &amp; flora (Regions Unexplored + vanilla), exploring biomes, cooking/crafting
+ * (Farmer's Delight, Macaw's Holidays, Streams Reflowing + vanilla), fishing ({@code FISH_CAUGHT}), and
+ * hunting mobs. Rewards invoke MejtaCrates keys by default ({@code crates give {player} daily|weekly 1}),
+ * falling back to vanilla items if MejtaCrates is not active.
  */
 public final class QuestDefaults {
 	private QuestDefaults() {
@@ -94,6 +95,7 @@ public final class QuestDefaults {
 						QuestType.CRAFT_OR_COOK,
 						List.of(
 								"farmersdelight:*",
+								"streams_reflowing:*",
 								"minecraft:bread",
 								"minecraft:cooked_beef",
 								"minecraft:cooked_porkchop",
@@ -133,6 +135,61 @@ public final class QuestDefaults {
 						"crates give {player} daily 1",
 						"minecraft:experience_bottle",
 						8),
+				new QuestDefinition(
+						"daily_ru_timber",
+						"Exotic Lumberjack",
+						"Chop 32 logs from Regions Unexplored or vanilla forests.",
+						QuestCycle.DAILY,
+						QuestType.MINING,
+						List.of(
+								"regions_unexplored:redwood_log",
+								"regions_unexplored:baobab_log",
+								"regions_unexplored:alpha_oak_log",
+								"regions_unexplored:*_log",
+								"minecraft:*_log"),
+						32,
+						"minecraft:iron_axe",
+						"1x Daily Crate Key",
+						"",
+						"minecraft:emerald",
+						4,
+						"daily",
+						1),
+				new QuestDefinition(
+						"daily_angler",
+						"River Angler",
+						"Catch 8 fish in rivers, streams, or oceans (vanilla & Streams Reflowing).",
+						QuestCycle.DAILY,
+						QuestType.FISH_CAUGHT,
+						List.of("any"),
+						8,
+						"minecraft:fishing_rod",
+						"1x Daily Crate Key",
+						"",
+						"minecraft:cooked_salmon",
+						8,
+						"daily",
+						1),
+				new QuestDefinition(
+						"daily_holiday_decorator",
+						"Festive Decorator",
+						"Craft 8 Macaw's Holidays decorations or cozy lights.",
+						QuestCycle.DAILY,
+						QuestType.CRAFT_OR_COOK,
+						List.of(
+								"mcwholidays:*",
+								"minecraft:lantern",
+								"minecraft:jack_o_lantern",
+								"minecraft:candle",
+								"minecraft:glow_item_frame"),
+						8,
+						"minecraft:lantern",
+						"1x Daily Crate Key",
+						"",
+						"minecraft:gold_ingot",
+						8,
+						"daily",
+						1),
 
 				// ---- Weekly quests ----
 				new QuestDefinition(
@@ -182,6 +239,7 @@ public final class QuestDefaults {
 								"farmersdelight:beef_stew",
 								"farmersdelight:pasta_with_meatballs",
 								"farmersdelight:*",
+								"streams_reflowing:*",
 								"minecraft:golden_carrot",
 								"minecraft:golden_apple",
 								"minecraft:pumpkin_pie",
@@ -214,7 +272,65 @@ public final class QuestDefaults {
 						"1x Weekly Crate Key",
 						"crates give {player} weekly 1",
 						"minecraft:diamond",
-						6));
+						6),
+				new QuestDefinition(
+						"weekly_ru_botanist",
+						"Wilderness Botanist",
+						"Gather 48 Regions Unexplored flora, saplings, leaves, or exotic logs.",
+						QuestCycle.WEEKLY,
+						QuestType.MINING,
+						List.of(
+								"regions_unexplored:redwood_log",
+								"regions_unexplored:baobab_log",
+								"regions_unexplored:alpha_oak_log",
+								"regions_unexplored:*_log",
+								"regions_unexplored:*_flower",
+								"regions_unexplored:*_shrub",
+								"regions_unexplored:*_sapling",
+								"regions_unexplored:*_leaves",
+								"regions_unexplored:*"),
+						48,
+						"minecraft:cherry_sapling",
+						"1x Weekly Crate Key",
+						"",
+						"minecraft:diamond",
+						5,
+						"weekly",
+						1),
+				new QuestDefinition(
+						"weekly_master_angler",
+						"Streams Master Angler",
+						"Reel in 30 catches across vanilla waters and Streams Reflowing.",
+						QuestCycle.WEEKLY,
+						QuestType.FISH_CAUGHT,
+						List.of("any"),
+						30,
+						"minecraft:fishing_rod",
+						"1x Weekly Crate Key",
+						"",
+						"minecraft:nautilus_shell",
+						3,
+						"weekly",
+						1),
+				new QuestDefinition(
+						"weekly_holiday_architect",
+						"Holiday Architect",
+						"Craft 24 Macaw's Holidays decorations or architectural lights.",
+						QuestCycle.WEEKLY,
+						QuestType.CRAFT_OR_COOK,
+						List.of(
+								"mcwholidays:*",
+								"minecraft:soul_lantern",
+								"minecraft:redstone_lamp",
+								"minecraft:tinted_glass"),
+						24,
+						"minecraft:soul_lantern",
+						"1x Weekly Crate Key",
+						"",
+						"minecraft:emerald",
+						12,
+						"weekly",
+						1));
 	}
 
 	public static JsonElement defaultPoolJson() {

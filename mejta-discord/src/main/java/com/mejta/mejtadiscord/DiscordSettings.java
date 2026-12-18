@@ -3,6 +3,9 @@ package com.mejta.mejtadiscord;
 import java.util.List;
 import java.util.Locale;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
 import com.mejta.mejtacore.api.config.ConfigSpec;
 import com.mejta.mejtacore.api.config.Setting;
 import com.mejta.mejtacore.api.notify.Severity;
@@ -93,6 +96,8 @@ public final class DiscordSettings {
 			.describedAs("Comma-separated words replaced by asterisks in Discord messages shown in Minecraft");
 
 	// ---------------------------------------------------------------- Discord Role <-> MejtaCore Rank sync
+	public static final String SYNC_ROLE_MAP_SECTION = "sync.role_map";
+
 	public static final Setting<Boolean> SYNC_ENABLED = Setting.bool("sync.enabled", false)
 			.describedAs("Automatically sync Discord roles & Server Booster status to MejtaCore ranks for /link'd players.");
 	public static final Setting<String> SYNC_GUILD_ID = Setting.string("sync.guild_id", "")
@@ -135,7 +140,13 @@ public final class DiscordSettings {
 					SYNC_ENABLED, SYNC_GUILD_ID, SYNC_BOOSTER_ROLE_ID, SYNC_BOOSTER_RANK, SYNC_ROLE_MAPPINGS, SYNC_INTERVAL_MINUTES,
 					GRIMAC_ENABLED, GRIMAC_WEBHOOK, GRIMAC_MIN_VL, GRIMAC_COOLDOWN_SECONDS,
 					MAX_ATTEMPTS, QUEUE_SIZE)
+			.rawSection(SYNC_ROLE_MAP_SECTION, DiscordSettings::defaultRoleMapJson)
 			.build();
+
+	/** Default structured {@code sync.role_map} JSON object ({@code {}} so unconfigured servers have no fake role IDs). */
+	public static JsonElement defaultRoleMapJson() {
+		return new JsonObject();
+	}
 
 	static boolean isValidRouting(String text) {
 		Routing routing = Routing.parse(text);

@@ -1,6 +1,8 @@
 package com.mejta.mejtaquests;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,6 +15,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 
 import org.slf4j.Logger;
 
@@ -61,26 +65,50 @@ public final class QuestService {
 		void deliver(QuestDefinition quest, UUID playerId, String playerName, boolean cratesActive);
 	}
 
+	public static final String PERM_DAILY_EXTRA = "mejtaquests.daily.extra";
+	public static final String PERM_WEEKLY_EXTRA = "mejtaquests.weekly.extra";
+	public static final String FISH_CAUGHT_TARGET = "minecraft:fish_caught";
+
 	private final QuestStore store;
 	private final ConfigHandle config;
 	private final Logger log;
 	private final Clock clock;
 	private final BooleanSupplier cratesActiveSupplier;
+	private final Supplier<Path> cratesDirSupplier;
+	private final ToIntBiFunction<UUID, String> extraSlotsLookup;
 
 	private volatile List<QuestDefinition> pool = List.of();
 	/** Per-player baseline snapshots of crafted/used stat counters for CRAFT_OR_COOK delta tracking. */
 	private final Map<UUID, Map<String, Integer>> statSnapshots = new ConcurrentHashMap<>();
+	/** Per-player baseline snapshots of Stats.FISH_CAUGHT for FISH_CAUGHT delta tracking. */
+	private final Map<UUID, Integer> fishSnapshots = new ConcurrentHashMap<>();
 
 	public QuestService(QuestStore store, ConfigHandle config, Logger log) {
-		this(store, config, log, Clock.systemUTC(), () -> MejtaCoreAPI.isAddonActive("mejtacrates"));
+		this(store, config, log, Clock.systemUTC(),
+				() -> MejtaCoreAPI.isAddonActive("mejtacrates"),
+				() -> MejtaCoreAPI.dataDirectory("mejtacrates").resolve("store").resolve("crates"),
+				(playerId, prefix) -> Math.max(0, MejtaCoreAPI.permissions().getInt(playerId, prefix, 0)));
 	}
 
 	public QuestService(QuestStore store, ConfigHandle config, Logger log, Clock clock, BooleanSupplier cratesActiveSupplier) {
+		this(store, config, log, clock, cratesActiveSupplier, () -> null, (playerId, prefix) -> 0);
+	}
+
+	public QuestService(
+			QuestStore store,
+			ConfigHandle config,
+			Logger log,
+			Clock clock,
+			BooleanSupplier cratesActiveSupplier,
+			Supplier<Path> cratesDirSupplier,
+			ToIntBiFunction<UUID, String> extraSlotsLookup) {
 		this.store = Objects.requireNonNull(store, "store");
 		this.config = Objects.requireNonNull(config, "config");
 		this.log = Objects.requireNonNull(log, "log");
 		this.clock = Objects.requireNonNull(clock, "clock");
 		this.cratesActiveSupplier = Objects.requireNonNull(cratesActiveSupplier, "cratesActiveSupplier");
+		this.cratesDirSupplier = Objects.requireNonNull(cratesDirSupplier, "cratesDirSupplier");
+		this.extraSlotsLookup = Objects.requireNonNull(extraSlotsLookup, "extraSlotsLookup");
 		reloadPool();
 	}
 
@@ -141,6 +169,43 @@ public final class QuestService {
 		return pool.size();
 	}
 
+	/**
+	 * Validates every quest in the loaded pool that references a MejtaCrates crate (via {@code reward_crate}
+	 * or {@code crates give <player> <crateId> ...}) against existing crate JSON files in MejtaCrates' data store.
+	 * Does nothing if MejtaCrates is not active. Returns a list of missing crate warnings (empty if all valid).
+	 */
+	public List<String> validateCrates() {
+		if (!isCratesActive()) {
+			return List.of();
+		}
+		Path cratesDir;
+		try {
+			cratesDir = cratesDirSupplier.get();
+		} catch (RuntimeException e) {
+			log.debug("Could not resolve MejtaCrates directory for validation: {}", e.getMessage());
+			return List.of();
+		}
+		if (cratesDir == null) {
+			return List.of();
+		}
+		List<String> missing = new ArrayList<>();
+		for (QuestDefinition quest : pool) {
+			Optional<String> crateIdOpt = quest.referencedCrateId();
+			if (crateIdOpt.isEmpty()) {
+				continue;
+			}
+			String crateId = crateIdOpt.get();
+			Path expectedFile = cratesDir.resolve(crateId + ".json");
+			if (!Files.isRegularFile(expectedFile)) {
+				String warning = "Quest '" + quest.id() + "' references missing MejtaCrates crate '" + crateId
+						+ "' (expected file: " + expectedFile + ")";
+				log.warn("{} — check for typos or create the crate in MejtaCrates", warning);
+				missing.add(warning);
+			}
+		}
+		return List.copyOf(missing);
+	}
+
 	public List<QuestDefinition> pool() {
 		return pool;
 	}
@@ -153,12 +218,40 @@ public final class QuestService {
 		return QuestPeriod.weeklyKey(now());
 	}
 
+	public int extraDailySlots(UUID playerId) {
+		return playerId == null ? 0 : Math.max(0, extraSlotsLookup.applyAsInt(playerId, PERM_DAILY_EXTRA));
+	}
+
+	public int extraWeeklySlots(UUID playerId) {
+		return playerId == null ? 0 : Math.max(0, extraSlotsLookup.applyAsInt(playerId, PERM_WEEKLY_EXTRA));
+	}
+
 	public List<QuestDefinition> activeDaily() {
 		return QuestSelector.select(pool, QuestCycle.DAILY, currentDailyPeriod(), config.get(QuestSettings.DAILY_COUNT));
 	}
 
 	public List<QuestDefinition> activeWeekly() {
 		return QuestSelector.select(pool, QuestCycle.WEEKLY, currentWeeklyPeriod(), config.get(QuestSettings.WEEKLY_COUNT));
+	}
+
+	/** Active daily quests for {@code playerId}, including any rank bonus slots ({@code mejtaquests.daily.extra.<n>}). */
+	public List<QuestDefinition> activeDailyFor(UUID playerId) {
+		int count = config.get(QuestSettings.DAILY_COUNT) + extraDailySlots(playerId);
+		return QuestSelector.select(pool, QuestCycle.DAILY, currentDailyPeriod(), count);
+	}
+
+	/** Active weekly quests for {@code playerId}, including any rank bonus slots ({@code mejtaquests.weekly.extra.<n>}). */
+	public List<QuestDefinition> activeWeeklyFor(UUID playerId) {
+		int count = config.get(QuestSettings.WEEKLY_COUNT) + extraWeeklySlots(playerId);
+		return QuestSelector.select(pool, QuestCycle.WEEKLY, currentWeeklyPeriod(), count);
+	}
+
+	public List<QuestDefinition> activeDailyFor(ServerPlayer player) {
+		return activeDailyFor(player.getUUID());
+	}
+
+	public List<QuestDefinition> activeWeeklyFor(ServerPlayer player) {
+		return activeWeeklyFor(player.getUUID());
 	}
 
 	public List<QuestDefinition> activeQuests() {
@@ -168,8 +261,28 @@ public final class QuestService {
 		return List.copyOf(all);
 	}
 
+	public List<QuestDefinition> activeQuestsFor(UUID playerId) {
+		List<QuestDefinition> all = new ArrayList<>();
+		all.addAll(activeDailyFor(playerId));
+		all.addAll(activeWeeklyFor(playerId));
+		return List.copyOf(all);
+	}
+
+	public List<QuestDefinition> activeQuestsFor(ServerPlayer player) {
+		return activeQuestsFor(player.getUUID());
+	}
+
 	public Optional<QuestDefinition> findActive(String questId) {
 		for (QuestDefinition q : activeQuests()) {
+			if (q.id().equals(questId)) {
+				return Optional.of(q);
+			}
+		}
+		return Optional.empty();
+	}
+
+	public Optional<QuestDefinition> findActiveFor(UUID playerId, String questId) {
+		for (QuestDefinition q : activeQuestsFor(playerId)) {
 			if (q.id().equals(questId)) {
 				return Optional.of(q);
 			}
@@ -208,7 +321,7 @@ public final class QuestService {
 		recordBiome(player.getUUID(), player.getGameProfile().name(), biomeId, player);
 	}
 
-	/** Pure progress helper for countable events (mining, cooking/crafting, mob hunting); testable without a live player. */
+	/** Pure progress helper for countable events (mining, cooking/crafting, mob hunting, fishing); testable without a live player. */
 	public List<QuestDefinition> recordCountableProgress(UUID playerId, String playerName, QuestType type, String targetId, int delta) {
 		if (!isEnabled() || delta <= 0 || targetId == null || targetId.isBlank()) {
 			return List.of();
@@ -216,7 +329,7 @@ public final class QuestService {
 		PlayerQuestData data = playerData(playerId, playerName);
 		boolean dirty = false;
 		List<QuestDefinition> completed = new ArrayList<>();
-		for (QuestDefinition quest : activeQuests()) {
+		for (QuestDefinition quest : activeQuestsFor(playerId)) {
 			if (quest.type() != type || !quest.matchesTarget(targetId)) {
 				continue;
 			}
@@ -235,6 +348,11 @@ public final class QuestService {
 		return completed;
 	}
 
+	/** Pure progress helper for fishing catches ({@link QuestType#FISH_CAUGHT}). */
+	public List<QuestDefinition> recordFishCaughtProgress(UUID playerId, String playerName, int delta) {
+		return recordCountableProgress(playerId, playerName, QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta);
+	}
+
 	/** Pure progress helper for unique biome visits; testable without a live player. */
 	public List<QuestDefinition> recordBiomeProgress(UUID playerId, String playerName, String biomeId) {
 		if (!isEnabled() || biomeId == null || biomeId.isBlank()) {
@@ -243,7 +361,7 @@ public final class QuestService {
 		PlayerQuestData data = playerData(playerId, playerName);
 		boolean dirty = false;
 		List<QuestDefinition> completed = new ArrayList<>();
-		for (QuestDefinition quest : activeQuests()) {
+		for (QuestDefinition quest : activeQuestsFor(playerId)) {
 			if (quest.type() != QuestType.BIOME_EXPLORE || !quest.matchesTarget(biomeId)) {
 				continue;
 			}
@@ -293,6 +411,7 @@ public final class QuestService {
 	/** Initializes stat snapshot baseline for a player who just joined so prior lifetime stats don't auto-complete quests. */
 	public void onPlayerJoin(ServerPlayer player) {
 		statSnapshots.put(player.getUUID(), captureCookCraftStats(player));
+		fishSnapshots.put(player.getUUID(), captureFishCaughtStat(player));
 		// Remind if they have unclaimed rewards.
 		if (isEnabled() && MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
 			long ready = countClaimable(player);
@@ -306,27 +425,27 @@ public final class QuestService {
 
 	public void onPlayerDisconnect(UUID playerId) {
 		statSnapshots.remove(playerId);
+		fishSnapshots.remove(playerId);
 	}
 
 	public void clearSnapshots() {
 		statSnapshots.clear();
+		fishSnapshots.clear();
 	}
 
-	/** Samples every online player's current biome and CRAFT_OR_COOK stat deltas (called every 40 ticks). */
+	/** Samples every online player's current biome, CRAFT_OR_COOK, and FISH_CAUGHT stat deltas (called every 40 ticks). */
 	public void sampleOnlinePlayers(MinecraftServer server) {
 		if (!isEnabled() || server == null) {
-			return;
-		}
-		List<QuestDefinition> active = activeQuests();
-		boolean hasBiomeQuests = active.stream().anyMatch(q -> q.type() == QuestType.BIOME_EXPLORE);
-		boolean hasCookQuests = active.stream().anyMatch(q -> q.type() == QuestType.CRAFT_OR_COOK);
-		if (!hasBiomeQuests && !hasCookQuests) {
 			return;
 		}
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			if (!MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
 				continue;
 			}
+			List<QuestDefinition> active = activeQuestsFor(player);
+			boolean hasBiomeQuests = active.stream().anyMatch(q -> q.type() == QuestType.BIOME_EXPLORE);
+			boolean hasCookQuests = active.stream().anyMatch(q -> q.type() == QuestType.CRAFT_OR_COOK);
+			boolean hasFishQuests = active.stream().anyMatch(q -> q.type() == QuestType.FISH_CAUGHT);
 			if (hasBiomeQuests) {
 				player.level().getBiome(player.blockPosition()).unwrapKey()
 						.map(k -> k.identifier().toString())
@@ -335,7 +454,26 @@ public final class QuestService {
 			if (hasCookQuests) {
 				pollCookCraftDeltas(player);
 			}
+			if (hasFishQuests) {
+				pollFishDeltas(player);
+			}
 		}
+	}
+
+	private void pollFishDeltas(ServerPlayer player) {
+		int current = captureFishCaughtStat(player);
+		Integer previous = fishSnapshots.put(player.getUUID(), current);
+		if (previous == null) {
+			return;
+		}
+		int delta = current - previous;
+		if (delta > 0) {
+			recordCountable(player, QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta);
+		}
+	}
+
+	private static int captureFishCaughtStat(ServerPlayer player) {
+		return player.getStats().getValue(Stats.CUSTOM.get(Stats.FISH_CAUGHT));
 	}
 
 	private void pollCookCraftDeltas(ServerPlayer player) {
@@ -361,7 +499,7 @@ public final class QuestService {
 	 * bypasses vanilla crafted stats.
 	 */
 	private Map<String, Integer> captureCookCraftStats(ServerPlayer player) {
-		List<QuestDefinition> cookQuests = activeQuests().stream()
+		List<QuestDefinition> cookQuests = activeQuestsFor(player).stream()
 				.filter(q -> q.type() == QuestType.CRAFT_OR_COOK)
 				.toList();
 		if (cookQuests.isEmpty()) {
@@ -401,7 +539,7 @@ public final class QuestService {
 	public long countClaimable(ServerPlayer player) {
 		PlayerQuestData data = playerData(player);
 		long count = 0;
-		for (QuestDefinition q : activeQuests()) {
+		for (QuestDefinition q : activeQuestsFor(player)) {
 			if (data.entry(q).isClaimable(q.required())) {
 				count++;
 			}
@@ -423,7 +561,7 @@ public final class QuestService {
 		if (!isEnabled()) {
 			return ClaimOutcome.DISABLED;
 		}
-		Optional<QuestDefinition> optQuest = findActive(questId);
+		Optional<QuestDefinition> optQuest = findActiveFor(playerId, questId);
 		if (optQuest.isEmpty()) {
 			return ClaimOutcome.NOT_ACTIVE;
 		}
@@ -453,7 +591,7 @@ public final class QuestService {
 	/** Claims every currently completed and unclaimed active quest for {@code player}. */
 	public int claimAll(ServerPlayer player) {
 		int claimed = 0;
-		for (QuestDefinition q : activeQuests()) {
+		for (QuestDefinition q : activeQuestsFor(player)) {
 			if (claim(player, q.id()) == ClaimOutcome.CLAIMED) {
 				claimed++;
 			}

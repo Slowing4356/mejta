@@ -22,7 +22,8 @@ public final class SmpSettings {
 		NONE,
 		KILLS,
 		DEATHS,
-		HEALTH
+		HEALTH,
+		PING
 	}
 
 	/** When a pile of dropped items shows its size above it. */
@@ -57,6 +58,16 @@ public final class SmpSettings {
 			.describedAs("Title of the sidebar. & colour codes allowed");
 	public static final Setting<TabScore> TAB_SCORE = Setting.enumeration("scoreboard.tab_list", TabScore.NONE)
 			.describedAs("Score shown next to every name in the player list (Tab)");
+	public static final Setting<Boolean> TAB_HEADER_FOOTER_ENABLED = Setting.bool("scoreboard.tab_header_footer.enabled", false)
+			.describedAs("Send a custom header and footer above and below the player list (Tab)");
+	public static final Setting<String> TAB_HEADER = Setting.string("scoreboard.tab_header",
+			"&6&lMEJTA SMP\\n&7Online: &f{online}/{max} &8| &7TPS: &a{tps}")
+			.validatedBy(text -> text != null && text.length() <= 256 && text.indexOf('\u00a7') < 0)
+			.describedAs("Tab list header. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}");
+	public static final Setting<String> TAB_FOOTER = Setting.string("scoreboard.tab_footer",
+			"&7Ping: &b{ping}ms &8| &7Rank: {rank}")
+			.validatedBy(text -> text != null && text.length() <= 256 && text.indexOf('\u00a7') < 0)
+			.describedAs("Tab list footer. Supports \\n, & codes, hex, gradients, and {online}, {max}, {tps}, {ping}, {rank}, {player}");
 	public static final Setting<Boolean> LEADERBOARD = Setting.bool("scoreboard.leaderboard", true)
 			.describedAs("/leaderboard: top players by kills, deaths, play time, mob kills and best kill streak");
 
@@ -124,7 +135,8 @@ public final class SmpSettings {
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(OP_BYPASS,
 					AFK_PROTECTION, AFK_PROTECTION_MOBS, AFK_PROTECTION_NOTICE,
-					SIDEBAR_ENABLED, SIDEBAR_DEFAULT, SIDEBAR_TITLE, TAB_SCORE, LEADERBOARD,
+					SIDEBAR_ENABLED, SIDEBAR_DEFAULT, SIDEBAR_TITLE, TAB_SCORE,
+					TAB_HEADER_FOOTER_ENABLED, TAB_HEADER, TAB_FOOTER, LEADERBOARD,
 					XP_CLUMP, XP_CLUMP_RADIUS, XP_INSTANT, XP_RESPECT_OTHER_CLUMP_MODS, XP_MAX_ORB_VALUE,
 					DROPS_MERGE_RADIUS, DROPS_STACK, DROPS_MAX_PILE, DROPS_SHOW_COUNT,
 					INFINITE_TRADING,

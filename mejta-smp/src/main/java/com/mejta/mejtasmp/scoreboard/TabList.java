@@ -32,12 +32,8 @@ public final class TabList {
 			}
 			return null;
 		}
-		ObjectiveCriteria criteria = mode == TabScore.HEALTH ? ObjectiveCriteria.HEALTH : ObjectiveCriteria.DUMMY;
-		Component title = Component.literal(switch (mode) {
-			case KILLS -> "Kills";
-			case DEATHS -> "Deaths";
-			default -> "Health";
-		});
+		ObjectiveCriteria criteria = criteriaFor(mode);
+		Component title = Component.literal(titleFor(mode));
 		if (existing != null && (existing.getCriteria() != criteria || !existing.getDisplayName().equals(title))) {
 			board.removeObjective(existing);
 			existing = null;
@@ -61,6 +57,7 @@ public final class TabList {
 			int value = switch (mode) {
 				case KILLS -> book.get(player.getUUID()).map(s -> s.kills()).orElse(0);
 				case DEATHS -> book.get(player.getUUID()).map(s -> s.deaths()).orElse(0);
+				case PING -> player.connection != null ? Math.max(0, player.connection.latency()) : 0;
 				default -> Mth.ceil(player.getHealth());
 			};
 			var score = server.getScoreboard().getOrCreatePlayerScore(player, objective);
@@ -68,5 +65,19 @@ public final class TabList {
 				score.set(value);
 			}
 		}
+	}
+
+	static ObjectiveCriteria criteriaFor(TabScore mode) {
+		return mode == TabScore.HEALTH ? ObjectiveCriteria.HEALTH : ObjectiveCriteria.DUMMY;
+	}
+
+	static String titleFor(TabScore mode) {
+		return switch (mode) {
+			case KILLS -> "Kills";
+			case DEATHS -> "Deaths";
+			case PING -> "ms";
+			case HEALTH -> "Health";
+			case NONE -> "";
+		};
 	}
 }

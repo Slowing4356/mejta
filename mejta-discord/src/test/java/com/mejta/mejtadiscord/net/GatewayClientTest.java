@@ -223,7 +223,8 @@ class GatewayClientTest {
 		assertNotNull(conn.expect(2, WAIT));
 		conn.close(4014);
 		assertTrue(waitFor(() -> client.state() == GatewayClient.State.FAILED));
-		assertTrue(client.lastError().contains("Message Content intent"), client.lastError());
+		assertTrue(client.lastError().contains("Message Content Intent"), client.lastError());
+		assertTrue(client.lastError().contains("Privileged Gateway Intents"), client.lastError());
 	}
 
 	@Test

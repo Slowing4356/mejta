@@ -101,4 +101,19 @@ class RankRecordTest {
 			ranks.setCachedForTest(id, null);
 		}
 	}
+
+	@Test
+	void customRankHierarchyMapsLegacyIdsAndSortsTablistDescending() {
+		List<Rank> custom = List.of(
+				new Rank("free", "Free", "", "#AAAAAA", 0, null, List.of()),
+				new Rank("plus", "Plus", "&#55FFFF[Plus]", "#55FFFF", 10, "free", List.of()),
+				new Rank("vip", "VIP", "&#FFAA00[VIP]", "#FFAA00", 20, "plus", List.of()),
+				new Rank("vipplus", "VIP+", "<gradient:#FF55FF:#FFAA00>[VIP+]</gradient>", "#FF55FF", 30, "vip", List.of()));
+		assertEquals("free", RankRecord.mapLegacyId("member", custom, "free"));
+		assertEquals("plus", RankRecord.mapLegacyId("bronze", custom, "free"));
+		assertEquals("vipplus", RankRecord.mapLegacyId("gold", custom, "free"));
+		assertTrue(RankTeams.teamName(custom.get(3)).compareTo(RankTeams.teamName(custom.get(2))) < 0);
+		assertTrue(RankTeams.teamName(custom.get(2)).compareTo(RankTeams.teamName(custom.get(1))) < 0);
+		assertTrue(RankTeams.teamName(custom.get(1)).compareTo(RankTeams.teamName(custom.get(0))) < 0);
+	}
 }

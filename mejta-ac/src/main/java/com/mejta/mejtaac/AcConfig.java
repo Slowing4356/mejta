@@ -57,7 +57,10 @@ public record AcConfig(
 		double elytraTolerance,
 		boolean horseEnabled,
 		double horseKickVl,
-		double horseSpeedTolerance) {
+		double horseSpeedTolerance,
+		boolean fallingTreeCompatEnabled,
+		boolean carryOnCompatEnabled,
+		double carryOnReachBonus) {
 
 	public static AcConfig from(ConfigHandle c) {
 		return new AcConfig(
@@ -106,7 +109,10 @@ public record AcConfig(
 				c.get(AcSettings.ELYTRA_TOLERANCE),
 				c.get(AcSettings.HORSE_ENABLED),
 				c.get(AcSettings.HORSE_KICK_VL),
-				c.get(AcSettings.HORSE_SPEED_TOLERANCE));
+				c.get(AcSettings.HORSE_SPEED_TOLERANCE),
+				c.get(AcSettings.COMPAT_FALLINGTREE_ENABLED),
+				c.get(AcSettings.COMPAT_CARRYON_ENABLED),
+				c.get(AcSettings.COMPAT_CARRYON_REACH_BONUS));
 	}
 
 	/** Whether any check needs per-tick client sync (pings and entity history). */

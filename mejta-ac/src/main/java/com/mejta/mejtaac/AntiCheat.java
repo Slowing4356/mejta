@@ -66,6 +66,8 @@ import com.mejta.mejtaac.check.protocol.InvalidMoveCheck;
 import com.mejta.mejtaac.check.protocol.MoveData;
 import com.mejta.mejtaac.check.vehicle.BoatFlyCheck;
 import com.mejta.mejtaac.check.vehicle.HorseCheck;
+import com.mejta.mejtaac.compat.CarryOnCompat;
+import com.mejta.mejtaac.compat.FallingTreeCompat;
 import com.mejta.mejtaac.enforce.EnforcementPolicy;
 import com.mejta.mejtaac.enforce.EnforcementPolicy.Action;
 import com.mejta.mejtaac.enforce.Setbacks;
@@ -293,6 +295,10 @@ public final class AntiCheat {
 		long movementFlagTicks = -1;
 		/** Mitigation of combat.hitbox: attacks are cancelled until this client tick. */
 		long attacksBlockedUntilTicks;
+		/** Remaining client ticks of FallingTree cascading break grace. */
+		int fallingTreeGraceTicks;
+		/** CarryOn carrying state and transition grace window. */
+		final CarryOnCompat.State carryOn = new CarryOnCompat.State();
 	}
 
 	/** An attack waiting for its client tick to end, so the rotation the client used is known. */
@@ -503,6 +509,10 @@ public final class AntiCheat {
 			return true;
 		}
 		boolean impulse = impulseUntrusted(player, d);
+		if (d.fallingTreeGraceTicks > 0) {
+			d.fallingTreeGraceTicks--;
+		}
+		boolean carryOnTransition = CarryOnCompat.onClientTick(player, d.carryOn, cfg.carryOnCompatEnabled());
 		d.ticksSincePassenger = player.isPassenger() ? 0 : Math.min(d.ticksSincePassenger + 1, Integer.MAX_VALUE / 2);
 		d.ticksSinceGliding = player.isFallFlying() || glidePossibleOnClient(player, d) ? 0 : Math.min(d.ticksSinceGliding + 1, Integer.MAX_VALUE / 2);
 		double y = player.getY();
@@ -520,7 +530,7 @@ public final class AntiCheat {
 			return true;
 		}
 		impulse |= d.setbackTicks == d.clientTicks;
-		if (cfg.speedEnabled() && evaluateSpeed(player, d, cfg, impulse || piston)) {
+		if (cfg.speedEnabled() && evaluateSpeed(player, d, cfg, impulse || piston || carryOnTransition)) {
 			return true;
 		}
 		impulse |= d.setbackTicks == d.clientTicks;
@@ -670,12 +680,15 @@ public final class AntiCheat {
 
 	private boolean onBlockInteractionMeasured(ServerPlayer player, BlockPos pos, String action, @Nullable Direction face, int sequence) {
 		AcConfig cfg = config;
-		if (!cfg.enabled() || !cfg.blockReachEnabled() || player.isSpectator() || positionUnconfirmed(player, data(player.getUUID()))) {
+		PlayerData d = data(player.getUUID());
+		if (!cfg.enabled() || !cfg.blockReachEnabled() || player.isSpectator() || positionUnconfirmed(player, d)) {
 			return false;
 		}
+		double tolerance = cfg.blockReachTolerance() + CarryOnCompat.reachBonus(player, d.carryOn,
+				cfg.carryOnCompatEnabled(), action, cfg.carryOnReachBonus());
 		// Pure geometry on the client-chosen position: no block or chunk is looked up.
 		Optional<Flag> flag = BlockReachCheck.evaluate(eyes(player), new AABB(pos), player.blockInteractionRange(),
-				cfg.blockReachTolerance(), action);
+				tolerance, action);
 		return flag.isPresent() && handle(player, flag.get(), cfg, cfg.blockReachKickVl(), cancelBlockAction(player, pos, face, sequence));
 	}
 
@@ -1324,29 +1337,47 @@ public final class AntiCheat {
 					return true;
 				}
 				if (cfg.fastBreakEnabled() && !player.isCreative() && withinBlockRange(player, pos)) {
-					d.breakPos = pos.immutable();
-					d.breakStartTicks = d.clientTicks;
-					d.breakProgress = bestDestroyProgress(player, pos);
+					if (cfg.fallingTreeCompatEnabled() && FallingTreeCompat.isModLoaded()
+							&& FallingTreeCompat.shouldExemptBreak(true, player, player.level().getBlockState(pos), d.fallingTreeGraceTicks)) {
+						d.fallingTreeGraceTicks = FallingTreeCompat.GRACE_TICKS;
+						d.breakPos = null;
+					} else {
+						d.breakPos = pos.immutable();
+						d.breakStartTicks = d.clientTicks;
+						d.breakProgress = bestDestroyProgress(player, pos);
+					}
 				} else {
 					d.breakPos = null;
 				}
 			}
 			case STOP_DESTROY_BLOCK -> {
-				if (cfg.fastBreakEnabled() && pos.equals(d.breakPos)) {
-					if (!withinBlockRange(player, pos)) {
-						d.breakPos = null; // vanilla refuses it too; never look up a far block
-						return false;
+				if (cfg.fastBreakEnabled()) {
+					if (pos.equals(d.breakPos)) {
+						if (!withinBlockRange(player, pos)) {
+							d.breakPos = null; // vanilla refuses it too; never look up a far block
+							return false;
+						}
+						if (cfg.fallingTreeCompatEnabled() && FallingTreeCompat.isModLoaded()
+								&& FallingTreeCompat.shouldExemptBreak(true, player, player.level().getBlockState(pos), d.fallingTreeGraceTicks)) {
+							d.fallingTreeGraceTicks = FallingTreeCompat.GRACE_TICKS;
+							d.breakPos = null;
+							return false;
+						}
+						double progress = Math.max(d.breakProgress, bestDestroyProgress(player, pos));
+						int ticks = (int) Math.min(Integer.MAX_VALUE, d.clientTicks - d.breakStartTicks);
+						d.breakPos = null;
+						Optional<Flag> flag = FastBreakCheck.onFinish(progress, ticks);
+						boolean cancelled = flag.isPresent() && handle(player, flag.get(), cfg, cfg.fastBreakKickVl(),
+								cancelBlockAction(player, pos, null, sequence));
+						if (cancelled) {
+							d.breakPos = pos.immutable(); // vanilla is still breaking it: a repeated early finish is judged again
+						}
+						return cancelled;
+					} else if (cfg.fallingTreeCompatEnabled() && FallingTreeCompat.isModLoaded()
+							&& withinBlockRange(player, pos)
+							&& FallingTreeCompat.shouldExemptBreak(true, player, player.level().getBlockState(pos), d.fallingTreeGraceTicks)) {
+						d.fallingTreeGraceTicks = FallingTreeCompat.GRACE_TICKS;
 					}
-					double progress = Math.max(d.breakProgress, bestDestroyProgress(player, pos));
-					int ticks = (int) Math.min(Integer.MAX_VALUE, d.clientTicks - d.breakStartTicks);
-					d.breakPos = null;
-					Optional<Flag> flag = FastBreakCheck.onFinish(progress, ticks);
-					boolean cancelled = flag.isPresent() && handle(player, flag.get(), cfg, cfg.fastBreakKickVl(),
-							cancelBlockAction(player, pos, null, sequence));
-					if (cancelled) {
-						d.breakPos = pos.immutable(); // vanilla is still breaking it: a repeated early finish is judged again
-					}
-					return cancelled;
 				}
 			}
 			case ABORT_DESTROY_BLOCK -> d.breakPos = null;
@@ -1575,6 +1606,12 @@ public final class AntiCheat {
 				d.lastTickX = Double.NaN;
 				d.lastTickZ = Double.NaN;
 			});
+		}
+		if (!updated.fallingTreeCompatEnabled() || !updated.enabled()) {
+			players.values().forEach(d -> d.fallingTreeGraceTicks = 0);
+		}
+		if (!updated.carryOnCompatEnabled() || !updated.enabled()) {
+			players.values().forEach(d -> d.carryOn.reset());
 		}
 		if (!previous.equals(updated)) {
 			log.info("Configuration updated (enabled={}, enforcement={}, mitigation={}, log={})", updated.enabled(),

@@ -36,8 +36,10 @@ public final class QuestMenus {
 
 	public static void open(ServerPlayer player) {
 		QuestService service = MejtaQuests.service();
-		List<QuestDefinition> daily = service.activeDaily();
-		List<QuestDefinition> weekly = service.activeWeekly();
+		List<QuestDefinition> daily = service.activeDailyFor(player);
+		List<QuestDefinition> weekly = service.activeWeeklyFor(player);
+		int extraDaily = service.extraDailySlots(player.getUUID());
+		int extraWeekly = service.extraWeeklySlots(player.getUUID());
 
 		ServerMenu.Builder menu = ServerMenu.builder(Component.literal("Daily & Weekly Quests"), 5);
 
@@ -46,10 +48,16 @@ public final class QuestMenus {
 			Instant now = service.now();
 			PlayerQuestData data = service.playerData(player);
 			long claimed = daily.stream().filter(q -> data.entry(q).claimed()).count();
+			List<Component> lore = new ArrayList<>();
+			lore.add(MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilDailyReset(now))));
+			lore.add(MenuIcons.line("Claimed: " + claimed + " / " + daily.size()));
+			if (extraDaily > 0) {
+				lore.add(Component.literal("Rank bonus: +" + extraDaily + " daily slot" + (extraDaily == 1 ? "" : "s"))
+						.withStyle(ChatFormatting.YELLOW));
+			}
 			return MenuIcons.of(Items.SUNFLOWER,
 					Component.literal("Daily Quests").withStyle(ChatFormatting.GOLD),
-					MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilDailyReset(now))),
-					MenuIcons.line("Claimed: " + claimed + " / " + daily.size()));
+					lore);
 		});
 
 		// Row 1 (slots 9..17): Daily quests
@@ -60,10 +68,16 @@ public final class QuestMenus {
 			Instant now = service.now();
 			PlayerQuestData data = service.playerData(player);
 			long claimed = weekly.stream().filter(q -> data.entry(q).claimed()).count();
+			List<Component> lore = new ArrayList<>();
+			lore.add(MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilWeeklyReset(now))));
+			lore.add(MenuIcons.line("Claimed: " + claimed + " / " + weekly.size()));
+			if (extraWeekly > 0) {
+				lore.add(Component.literal("Rank bonus: +" + extraWeekly + " weekly slot" + (extraWeekly == 1 ? "" : "s"))
+						.withStyle(ChatFormatting.YELLOW));
+			}
 			return MenuIcons.of(Items.NETHER_STAR,
 					Component.literal("Weekly Quests").withStyle(ChatFormatting.LIGHT_PURPLE),
-					MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(QuestPeriod.timeUntilWeeklyReset(now))),
-					MenuIcons.line("Claimed: " + claimed + " / " + weekly.size()));
+					lore);
 		});
 
 		// Row 3 (slots 27..35): Weekly quests

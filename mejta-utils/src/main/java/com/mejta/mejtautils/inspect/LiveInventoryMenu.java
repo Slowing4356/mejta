@@ -6,6 +6,7 @@ import java.util.Map;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
@@ -21,6 +22,7 @@ import com.mejta.mejtacore.api.menu.MenuIcons;
 import com.mejta.mejtautils.MejtaUtils;
 import com.mejta.mejtautils.UtilsPermissions;
 import com.mejta.mejtautils.util.ItemJson;
+import com.mejta.mejtautils.util.PlayerSaves;
 import com.mejta.mejtautils.util.UtilsAudit;
 
 /**
@@ -77,7 +79,7 @@ public final class LiveInventoryMenu extends InspectMenu {
 	 * also the viewer inventory below, so every slot would be shown (and could be moved) twice.
 	 */
 	public static void open(ServerPlayer viewer, ServerPlayer target, boolean requestedEdit) {
-		boolean edit = requestedEdit && viewer != target;
+		boolean edit = requestedEdit && viewer != target && mayEditAsViewer(viewer);
 		Component title = Component.literal((edit ? "Editing " : "Viewing ") + target.getGameProfile().name());
 		viewer.openMenu(new SimpleMenuProvider((id, inv, p) -> new LiveInventoryMenu(id, inv, viewer, target, edit), title));
 	}
@@ -98,7 +100,7 @@ public final class LiveInventoryMenu extends InspectMenu {
 			return false;
 		}
 		// Staff mode replaces the target's inventory with its tools; their survival inventory is in the snapshot.
-		if (editable && MejtaUtils.staffMode().isActive(target.getUUID())) {
+		if (editable && (MejtaUtils.staffMode().isActive(target.getUUID()) || !mayEditAsViewer(viewer))) {
 			return false;
 		}
 		boolean may = MejtaCoreAPI.hasPermission(viewer, editable ? UtilsPermissions.INVSEE_EDIT : UtilsPermissions.INVSEE_VIEW);
@@ -150,8 +152,17 @@ public final class LiveInventoryMenu extends InspectMenu {
 	}
 
 	@Override
+	protected void onEdited() {
+		if (!editable) {
+			return;
+		}
+		target.getInventory().setChanged();
+		target.inventoryMenu.broadcastChanges();
+	}
+
+	@Override
 	public ItemStack quickMoveStack(Player who, int index) {
-		return quickMove(index, 41);
+		return quickMove(index, 41, 36);
 	}
 
 	@Override
@@ -169,6 +180,12 @@ public final class LiveInventoryMenu extends InspectMenu {
 			}
 		}
 		if (!changes.isEmpty()) {
+			target.getInventory().setChanged();
+			target.inventoryMenu.broadcastChanges();
+			MinecraftServer server = target.level().getServer();
+			if (server != null && server.getPlayerList().getPlayer(target.getUUID()) == target) {
+				PlayerSaves.save(target);
+			}
 			changes.put("note", "differences while the menu was open; may include the player's own changes");
 			UtilsAudit.record("invsee.edit", viewer, target, AuditOutcome.SUCCESS, changes);
 		}

@@ -14,17 +14,10 @@ public final class CratePermissions {
 			.describedAs("Create and edit crates and their rewards, place crate blocks and see anyone's keys (/crates admin)");
 	public static final MejtaPermission ALERTS = MejtaPermission.of("mejtacrates.alerts", PermissionLevel.MODERATORS)
 			.describedAs("See in chat when keys are given or taken and when a copied physical key is caught");
-	public static final MejtaPermission CLAIM_BASIC = MejtaPermission.of("mejtacrates.claim.basic", PermissionLevel.MODERATORS)
-			.grantedFrom("basic")
-			.describedAs("Claim recurring Basic tier crate keys (/crates claim)");
-	public static final MejtaPermission CLAIM_PLUS = MejtaPermission.of("mejtacrates.claim.plus", PermissionLevel.MODERATORS)
-			.grantedFrom("plus")
-			.describedAs("Claim recurring Plus tier crate keys (/crates claim)");
-	public static final MejtaPermission CLAIM_NITRO = MejtaPermission.of("mejtacrates.claim.nitro", PermissionLevel.MODERATORS)
-			.grantedFrom("nitro")
-			.describedAs("Claim recurring Nitro tier crate keys (/crates claim)");
+	public static final MejtaPermission CLAIM = MejtaPermission.of("mejtacrates.claim", PermissionLevel.ALL)
+			.describedAs("Use /crates claim to claim recurring rank crate keys (tiers are matched dynamically by rank or mejtacrates.claim.<id>)");
 
-	public static final MejtaPermission[] ALL = {USE, GIVE, ADMIN, ALERTS, CLAIM_BASIC, CLAIM_PLUS, CLAIM_NITRO};
+	public static final MejtaPermission[] ALL = {USE, GIVE, ADMIN, ALERTS, CLAIM};
 
 	private CratePermissions() {
 	}

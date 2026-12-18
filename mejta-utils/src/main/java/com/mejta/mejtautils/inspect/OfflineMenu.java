@@ -64,18 +64,25 @@ public final class OfflineMenu extends InspectMenu {
 	private Component notice = Component.empty();
 
 	private OfflineMenu(int containerId, Inventory viewerInventory, ServerPlayer viewer, OfflineSnapshot snapshot, View view, boolean queue) {
-		super(chestType(view == View.INVENTORY ? 6 : 4), containerId, viewer, view == View.INVENTORY ? 6 : 4, false);
+		super(chestType(menuRows(snapshot, view)), containerId, viewer, menuRows(snapshot, view), false);
 		this.snapshot = snapshot;
 		this.view = view;
 		this.mayQueue = queue;
 		this.display = new SimpleContainer(topSize);
-		this.infoStart = view == View.INVENTORY ? LiveInventoryMenu.INFO_START : 27;
+		this.infoStart = view == View.INVENTORY ? LiveInventoryMenu.INFO_START : snapshot.enderChestSize();
 		for (int i = 0; i < topSize; i++) {
 			addSlot(new LockedSlot(display, i));
 		}
 		addStandardInventorySlots(viewerInventory, 0, 0);
 		refresh();
 		OPEN.add(this);
+	}
+
+	private static int menuRows(OfflineSnapshot snapshot, View view) {
+		if (view == View.INVENTORY) {
+			return 6;
+		}
+		return Math.min(6, snapshot.enderChestRows() + 1);
 	}
 
 	/** @param queue whether the viewer asked for queued editing (permissions and the setting are checked here) */
@@ -125,7 +132,7 @@ public final class OfflineMenu extends InspectMenu {
 		if (view == View.INVENTORY) {
 			return menuSlot < LiveInventoryMenu.CRAFT_START ? LiveInventoryMenu.INVENTORY_SLOT[menuSlot] : -1;
 		}
-		return menuSlot < 27 ? menuSlot : -1;
+		return menuSlot < snapshot.enderChestSize() ? menuSlot : -1;
 	}
 
 	private ItemStack saved(int targetSlot) {
@@ -194,6 +201,9 @@ public final class OfflineMenu extends InspectMenu {
 	}
 
 	private void renderInfo(Optional<PendingChange> change) {
+		if (infoStart >= topSize) {
+			return;
+		}
 		ServerPlayer p = snapshot.player();
 		boolean inventory = view == View.INVENTORY;
 		int base = infoStart;
@@ -335,7 +345,7 @@ public final class OfflineMenu extends InspectMenu {
 	}
 
 	private int firstFreeSlot(PendingChange change) {
-		int end = view == View.INVENTORY ? 36 : 27;
+		int end = view == View.INVENTORY ? 36 : snapshot.enderChestSize();
 		for (int i = 0; i < end; i++) {
 			if (saved(i).isEmpty() && change.op(container(), i).isEmpty()) {
 				return i;

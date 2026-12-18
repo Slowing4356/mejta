@@ -76,12 +76,33 @@ public final class QolPermissions {
 	public static final MejtaPermission CONDENSE = MejtaPermission.of("mejtaqol.condense", PermissionLevel.MODERATORS)
 			.grantedFrom("plus")
 			.describedAs("Use /condense to compact ingots, gems and similar materials into storage blocks");
+	public static final MejtaPermission CRAWL = MejtaPermission.of("mejtaqol.crawl", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Use /crawl to toggle a 1-block crawl pose anywhere on land");
+	public static final MejtaPermission GLOW = MejtaPermission.of("mejtaqol.glow", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Use /glow to toggle a cosmetic glowing outline");
+	public static final MejtaPermission RENAME = MejtaPermission.of("mejtaqol.rename", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Use /rename to rename the item in your main hand without an anvil");
+	public static final MejtaPermission SIGN_COLOR = MejtaPermission.of("mejtaqol.sign.color", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Use & color codes (and hex/gradients if permitted) on signs");
+	public static final MejtaPermission ANVIL_COLOR = MejtaPermission.of("mejtaqol.anvil.color", PermissionLevel.MODERATORS)
+			.grantedFrom("basic")
+			.describedAs("Use & color codes (and hex/gradients if permitted) when renaming items in an anvil");
+	public static final MejtaPermission DEATHMSG = MejtaPermission.of("mejtaqol.deathmsg", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Use /deathmsg to customize your own death message");
+	public static final MejtaPermission TRAIL = MejtaPermission.of("mejtaqol.cosmetics.trail", PermissionLevel.MODERATORS)
+			.grantedFrom("plus")
+			.describedAs("Use /trail to equip a cosmetic particle trail");
 	public static final MejtaPermission ADMIN = MejtaPermission.of("mejtaqol.admin", PermissionLevel.ADMINS)
 			.describedAs("Use /mejtaadmin mejtaqol status");
 
 	public static final MejtaPermission[] ALL = {TPA, TPAHERE, HOME, HOMES_EXTRA, HOMES_OTHERS, BACK, SPAWN, SETSPAWN, WARP, WARPS_MANAGE, RTP,
 			ENDERCHEST, SHULKER_HAND, WORKBENCH, ANVIL, STONECUTTER, GRINDSTONE, SMITHING, LOOM, CARTOGRAPHY, TRASH,
-			HAT, SIT, NICK, CONDENSE, AFK, AFK_KICK_EXEMPT, REPLY,
+			HAT, SIT, NICK, CONDENSE, CRAWL, GLOW, RENAME, SIGN_COLOR, ANVIL_COLOR, DEATHMSG, TRAIL, AFK, AFK_KICK_EXEMPT, REPLY,
 			TELEPORT_BYPASS, TELEPORT_WARMUP_SHORT, ADMIN};
 
 	private QolPermissions() {

@@ -155,10 +155,31 @@ class PendingChangeTest {
 	}
 
 	@Test
+	void expandedEnderChestSlotsRoundTripAndPlan() {
+		PendingChange c = change();
+		c.remove(Container.ENDER_CHEST, 27, item("minecraft:netherite_ingot", 2));
+		c.add(Container.ENDER_CHEST, 53, item("minecraft:emerald", 16));
+		JsonObject json = JsonParser.parseString(c.toJson().toString()).getAsJsonObject();
+		PendingChange back = PendingChange.fromJson(json);
+		assertEquals(c.ops(), back.ops());
+
+		Map<SlotRef, JsonElement> live = Map.of(new SlotRef(Container.ENDER_CHEST, 27), item("minecraft:netherite_ingot", 2));
+		PendingChange.Plan plan = plan(back, live);
+		assertTrue(plan.applicable());
+		assertEquals(null, plan.writes().get(new SlotRef(Container.ENDER_CHEST, 27)));
+		assertEquals(item("minecraft:emerald", 16), plan.writes().get(new SlotRef(Container.ENDER_CHEST, 53)));
+		assertEquals(List.of(item("minecraft:netherite_ingot", 2)), plan.toClaims());
+	}
+
+	@Test
 	void rejectsInvalidDocuments() {
 		JsonObject json = change().toJson();
-		json.getAsJsonArray("ops").add(op("REMOVE", "ENDER_CHEST", 27));
+		json.getAsJsonArray("ops").add(op("REMOVE", "ENDER_CHEST", 54));
 		assertThrows(IllegalArgumentException.class, () -> PendingChange.fromJson(json), "slot out of range");
+
+		JsonObject neg = change().toJson();
+		neg.getAsJsonArray("ops").add(op("REMOVE", "ENDER_CHEST", -1));
+		assertThrows(IllegalArgumentException.class, () -> PendingChange.fromJson(neg), "negative slot out of range");
 
 		JsonObject dup = change().toJson();
 		dup.getAsJsonArray("ops").add(op("REMOVE", "INVENTORY", 1));
