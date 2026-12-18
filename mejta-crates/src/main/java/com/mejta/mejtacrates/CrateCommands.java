@@ -40,6 +40,7 @@ import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacore.api.audit.AuditEntry;
 import com.mejta.mejtacore.api.audit.AuditOutcome;
 import com.mejta.mejtacrates.data.Crate;
+import com.mejta.mejtacrates.data.CrateOrder;
 import com.mejta.mejtacrates.data.CrateStore;
 import com.mejta.mejtacrates.data.DefaultCrates;
 import com.mejta.mejtacrates.data.PlayerKeys;
@@ -551,7 +552,8 @@ public final class CrateCommands {
 	}
 
 	private static int list(CommandSourceStack source) {
-		List<Crate> crates = MejtaCrates.service().store().crates();
+		List<Crate> crates = CrateOrder.sort(MejtaCrates.service().store().crates(), MejtaCrates.config().get(CrateSettings.LIST_SORT),
+				MejtaCrates.config().get(CrateSettings.LIST_ORDER));
 		source.sendSystemMessage(Component.literal("Crates (" + crates.size() + "):").withStyle(ChatFormatting.GOLD));
 		for (Crate crate : crates) {
 			source.sendSystemMessage(Component.literal("  " + crate.id() + " ").withStyle(ChatFormatting.WHITE).append(CrateTexts.name(crate))

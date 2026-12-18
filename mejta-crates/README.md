@@ -119,6 +119,8 @@ In `config/mejta/mejtacrates.json`, or in game with MejtaCore's settings editor.
 | `keys.notify` | `true` | Tell players when they receive keys, and at join how many they have |
 | `broadcast.chance_percent` | `5.0` | Announce wins of rewards with this chance or less. `0` = only rewards set to `broadcast on` |
 | `audit.openings` | `true` | Record every opening and its prize in the audit log |
+| `list.sort` | `tier` | Order of crates in `/crates` and `/crates admin list`: `tier` (common, adventurer, explorer, heroic, mythic first), `name`, `alphabetical` by ID, or `custom` |
+| `list.order` | `common,adventurer,explorer,heroic,mythic` | Comma-separated crate IDs used when `list.sort` is `custom`; crates not listed follow alphabetically |
 
 ## Files
 

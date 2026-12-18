@@ -34,6 +34,12 @@ public final class CrateSettings {
 	public static final Setting<Boolean> AUDIT_OPENINGS = Setting.bool("audit.openings", true)
 			.describedAs("Record every opening and its prize in MejtaCore's audit log (giving and taking keys is always recorded)");
 
+	public static final Setting<String> LIST_SORT = Setting.choice("list.sort", "tier",
+			List.of("tier", "name", "alphabetical", "custom"))
+			.describedAs("Order of crates in /crates and /crates admin list: tier (common, adventurer, explorer, heroic, mythic first), name, alphabetical by ID, or custom (see list.order)");
+	public static final Setting<String> LIST_ORDER = Setting.string("list.order", "common,adventurer,explorer,heroic,mythic")
+			.describedAs("Comma-separated crate IDs used when list.sort is custom; crates not listed follow alphabetically");
+
 	public static final Setting<Boolean> CLAIM_ENABLED = Setting.bool("claim.enabled", true)
 			.describedAs("Allow players with matching ranks or claim permissions to claim recurring crate keys with /crates claim");
 	public static final Setting<Boolean> CLAIM_PHYSICAL = Setting.bool("claim.physical", false)
@@ -63,6 +69,7 @@ public final class CrateSettings {
 
 	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
 			.add(ANIMATION, ANIMATION_TICKS, SOUNDS, OPEN_FROM_MENU, PHYSICAL_OPEN_ANYWHERE, NOTIFY_KEYS, BROADCAST_CHANCE, AUDIT_OPENINGS,
+					LIST_SORT, LIST_ORDER,
 					CLAIM_ENABLED, CLAIM_PHYSICAL,
 					KEYALL_ENABLED, KEYALL_INTERVAL_MINUTES, KEYALL_COUNTDOWN_MINUTES, KEYALL_CRATE, KEYALL_AMOUNT, KEYALL_PHYSICAL,
 					KEYALL_BROADCAST_MESSAGE,

@@ -20,6 +20,7 @@ import com.mejta.mejtacrates.CrateSettings;
 import com.mejta.mejtacrates.CrateTexts;
 import com.mejta.mejtacrates.MejtaCrates;
 import com.mejta.mejtacrates.data.Crate;
+import com.mejta.mejtacrates.data.CrateOrder;
 import com.mejta.mejtacrates.data.PlayerKeys;
 import com.mejta.mejtacrates.data.Reward;
 import com.mejta.mejtacrates.data.Roll;
@@ -38,7 +39,8 @@ public final class CrateMenus {
 	public static void list(ServerPlayer player) {
 		CrateService service = MejtaCrates.service();
 		HolderLookup.Provider registries = player.level().getServer().registryAccess();
-		List<Crate> crates = service.store().crates();
+		List<Crate> crates = CrateOrder.sort(service.store().crates(), MejtaCrates.config().get(CrateSettings.LIST_SORT),
+				MejtaCrates.config().get(CrateSettings.LIST_ORDER));
 		int rows = Math.max(2, Math.min(6, (crates.size() + 8) / 9 + 1));
 		int bar = (rows - 1) * 9;
 		ServerMenu.Builder menu = ServerMenu.builder(Component.literal("Crates"), rows);
