@@ -1,6 +1,8 @@
 package com.mejta.mejtadiscord.text;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -14,17 +16,37 @@ import com.google.gson.JsonObject;
  * messages from people in the configured channel are relayed: bots, webhooks (including our own chat
  * relay, which would echo every message) and system messages are ignored.
  *
- * @param userId  the author's Discord ID, for rate limiting
- * @param name    server nickname, else global display name, else username
- * @param content Discord markup turned into readable text: mentions become {@code @name}, custom emoji
- *                {@code :name:}; attachments and stickers are noted, never linked
+ * @param userId      the author's Discord ID, for rate limiting
+ * @param name        server nickname, else global display name, else username
+ * @param content     Discord markup turned into readable text: mentions become {@code @name}, custom emoji
+ *                    {@code :name:}; stickers are noted
+ * @param reply       the replied-to message summary, or {@code null} if not a reply
+ * @param attachments attached files with clickable URLs
  */
-public record Inbound(String userId, String name, String content) {
+public record Inbound(String userId, String name, String content, Reply reply, List<Attachment> attachments) {
+	/** Summary of the Discord message being replied to. */
+	public record Reply(String authorName, String snippet) {
+	}
+
+	/** A file attached to a Discord message. */
+	public record Attachment(String filename, String url, String contentType, long size) {
+	}
+
 	private static final Pattern USER_MENTION = Pattern.compile("<@!?(\\d{5,25})>");
 	private static final Pattern ROLE_MENTION = Pattern.compile("<@&\\d{5,25}>");
 	private static final Pattern CHANNEL_MENTION = Pattern.compile("<#\\d{5,25}>");
 	private static final Pattern EMOJI = Pattern.compile("<a?:(\\w{1,32}):\\d{5,25}>");
 	private static final Pattern TIMESTAMP = Pattern.compile("<t:(-?\\d{1,13})(?::[tTdDfFR])?>");
+	private static final int REPLY_SNIPPET_MAX = 100;
+
+	public Inbound {
+		attachments = attachments == null ? List.of() : List.copyOf(attachments);
+	}
+
+	/** Convenience constructor for plain messages without reply or attachments. */
+	public Inbound(String userId, String name, String content) {
+		this(userId, name, content, null, List.of());
+	}
 
 	/** Message types: 0 default, 19 reply. Everything else (joins, pins, boosts) is a system message. */
 	private static boolean isUserMessageType(int type) {
@@ -49,25 +71,70 @@ public record Inbound(String userId, String name, String content) {
 		if (userId.isEmpty() || userId.equals(botUserId) || bool(author, "bot") || bool(author, "system")) {
 			return Optional.empty();
 		}
-		String name = string(object(d, "member"), "nick");
+		String name = displayName(object(d, "member"), author);
+		String content = readable(string(d, "content"), mentionNames(d)).strip();
+		List<Attachment> attachments = parseAttachments(d);
+		if (d.has("sticker_items") && d.get("sticker_items").isJsonArray() && !d.getAsJsonArray("sticker_items").isEmpty()) {
+			content = (content + " [sticker]").strip();
+		}
+		if (content.isBlank() && attachments.isEmpty()) {
+			return Optional.empty();
+		}
+		Reply reply = parseReply(object(d, "referenced_message"));
+		return Optional.of(new Inbound(userId, name, content, reply, attachments));
+	}
+
+	private static String displayName(JsonObject member, JsonObject author) {
+		String name = string(member, "nick");
 		if (name.isEmpty()) {
 			name = string(author, "global_name");
 		}
 		if (name.isEmpty()) {
 			name = string(author, "username");
 		}
-		String content = readable(string(d, "content"), mentionNames(d));
-		int attachments = d.has("attachments") && d.get("attachments").isJsonArray() ? d.getAsJsonArray("attachments").size() : 0;
-		if (attachments > 0) {
-			content = (content + " [" + attachments + (attachments == 1 ? " attachment]" : " attachments]")).strip();
+		return name;
+	}
+
+	private static Reply parseReply(JsonObject ref) {
+		if (ref == null) {
+			return null;
 		}
-		if (d.has("sticker_items") && d.get("sticker_items").isJsonArray() && !d.getAsJsonArray("sticker_items").isEmpty()) {
-			content = (content + " [sticker]").strip();
+		JsonObject refAuthor = object(ref, "author");
+		String authorName = displayName(object(ref, "member"), refAuthor);
+		if (authorName.isEmpty()) {
+			authorName = "someone";
 		}
-		if (content.isBlank()) {
-			return Optional.empty();
+		String snippet = readable(string(ref, "content"), mentionNames(ref)).strip();
+		if (snippet.isEmpty()) {
+			if (ref.has("attachments") && ref.get("attachments").isJsonArray() && !ref.getAsJsonArray("attachments").isEmpty()) {
+				snippet = "[attachment]";
+			} else if (ref.has("embeds") && ref.get("embeds").isJsonArray() && !ref.getAsJsonArray("embeds").isEmpty()) {
+				snippet = "[embed]";
+			}
 		}
-		return Optional.of(new Inbound(userId, name, content));
+		snippet = Sanitizer.limit(snippet, REPLY_SNIPPET_MAX);
+		return new Reply(authorName, snippet);
+	}
+
+	private static List<Attachment> parseAttachments(JsonObject d) {
+		List<Attachment> list = new ArrayList<>();
+		if (d.has("attachments") && d.get("attachments").isJsonArray()) {
+			for (JsonElement el : d.getAsJsonArray("attachments")) {
+				if (!el.isJsonObject()) {
+					continue;
+				}
+				JsonObject a = el.getAsJsonObject();
+				String filename = string(a, "filename");
+				if (filename.isEmpty()) {
+					filename = "attachment";
+				}
+				String url = string(a, "url");
+				String contentType = string(a, "content_type");
+				long size = longVal(a, "size");
+				list.add(new Attachment(filename, url, contentType, size));
+			}
+		}
+		return list;
 	}
 
 	private static Map<String, String> mentionNames(JsonObject d) {
@@ -76,13 +143,7 @@ public record Inbound(String userId, String name, String content) {
 			for (JsonElement e : d.getAsJsonArray("mentions")) {
 				if (e.isJsonObject()) {
 					JsonObject user = e.getAsJsonObject();
-					String name = string(object(user, "member"), "nick");
-					if (name.isEmpty()) {
-						name = string(user, "global_name");
-					}
-					if (name.isEmpty()) {
-						name = string(user, "username");
-					}
+					String name = displayName(object(user, "member"), user);
 					names.put(string(user, "id"), name);
 				}
 			}
@@ -111,6 +172,17 @@ public record Inbound(String userId, String name, String content) {
 
 	private static String string(JsonObject o, String key) {
 		return o != null && o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsString() : "";
+	}
+
+	private static long longVal(JsonObject o, String key) {
+		if (o != null && o.has(key) && o.get(key).isJsonPrimitive()) {
+			try {
+				return o.get(key).getAsLong();
+			} catch (NumberFormatException ignored) {
+				return 0L;
+			}
+		}
+		return 0L;
 	}
 
 	private static boolean bool(JsonObject o, String key) {

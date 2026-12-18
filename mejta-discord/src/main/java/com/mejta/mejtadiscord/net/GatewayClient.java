@@ -51,10 +51,24 @@ public final class GatewayClient implements AutoCloseable {
 
 		default void onState(State state, String detail) {
 		}
+
+		/** Called when the gateway finishes identifying and receives {@code READY}. */
+		default void onReady(String botUserId, String applicationId) {
+		}
+
+		/** An {@code INTERACTION_CREATE} dispatch's data (slash commands). */
+		default void onInteraction(JsonObject interaction) {
+		}
+
+		/** A {@code GUILD_MEMBER_UPDATE} dispatch's data (role / boost changes). */
+		default void onGuildMemberUpdate(JsonObject member) {
+		}
 	}
 
 	/** GUILDS | GUILD_MESSAGES | MESSAGE_CONTENT (privileged: enable it in the Developer Portal). */
 	public static final int CHAT_INTENTS = (1) | (1 << 9) | (1 << 15);
+	/** {@link #CHAT_INTENTS} plus GUILD_MEMBERS (privileged: required for live GUILD_MEMBER_UPDATE role sync). */
+	public static final int SYNC_INTENTS = CHAT_INTENTS | (1 << 1);
 
 	private static final Set<Integer> FATAL = Set.of(4004, 4010, 4011, 4012, 4013, 4014);
 	/** How long Discord may take to send HELLO after connecting, and READY or RESUMED after IDENTIFY or RESUME. */
@@ -102,6 +116,7 @@ public final class GatewayClient implements AutoCloseable {
 	private volatile State state = State.STOPPED;
 	private volatile String lastError = "";
 	private volatile String botUserId = "";
+	private volatile String applicationId = "";
 
 	public GatewayClient(URI gatewayUrl, String token, int intents, HttpClient http, Redactor redactor, Logger log, Handler handler,
 			long baseBackoffMs) {
@@ -140,6 +155,11 @@ public final class GatewayClient implements AutoCloseable {
 	/** The bot's own user ID, once ready: messages from it are ignored. */
 	public String botUserId() {
 		return botUserId;
+	}
+
+	/** The bot's application ID, learned from {@code READY} ({@code application.id}). */
+	public String applicationId() {
+		return applicationId;
 	}
 
 	public void start() {
@@ -399,7 +419,7 @@ public final class GatewayClient implements AutoCloseable {
 		return switch (code) {
 			case 4004 -> "the bot token is invalid (4004)";
 			case 4013 -> "invalid intents (4013)";
-			case 4014 -> "the Message Content intent is not enabled for this bot in the Discord Developer Portal (4014)";
+			case 4014 -> "the Message Content intent (or Server Members intent when role sync is enabled) is not enabled for this bot in the Discord Developer Portal (4014)";
 			default -> "Discord refused the connection (" + code + ")";
 		};
 	}
@@ -511,9 +531,17 @@ public final class GatewayClient implements AutoCloseable {
 			case "READY" -> {
 				sessionId = d.get("session_id").getAsString();
 				resumeUrl = d.has("resume_gateway_url") ? URI.create(d.get("resume_gateway_url").getAsString()) : null;
-				botUserId = d.has("user") ? d.getAsJsonObject("user").get("id").getAsString() : "";
+				botUserId = d.has("user") && d.get("user").isJsonObject() && d.getAsJsonObject("user").has("id")
+						? d.getAsJsonObject("user").get("id").getAsString() : "";
+				applicationId = d.has("application") && d.get("application").isJsonObject() && d.getAsJsonObject("application").has("id")
+						? d.getAsJsonObject("application").get("id").getAsString() : "";
 				becameReady();
 				setState(State.READY, "");
+				try {
+					handler.onReady(botUserId, applicationId);
+				} catch (RuntimeException e) {
+					log.warn("[MejtaDiscord] Ready handler failed: {}", redactor.describe(e));
+				}
 			}
 			case "RESUMED" -> {
 				becameReady();
@@ -524,6 +552,20 @@ public final class GatewayClient implements AutoCloseable {
 					handler.onMessage(d);
 				} catch (RuntimeException e) {
 					log.warn("[MejtaDiscord] Message handler failed: {}", redactor.describe(e));
+				}
+			}
+			case "INTERACTION_CREATE" -> {
+				try {
+					handler.onInteraction(d);
+				} catch (RuntimeException e) {
+					log.warn("[MejtaDiscord] Interaction handler failed: {}", redactor.describe(e));
+				}
+			}
+			case "GUILD_MEMBER_UPDATE" -> {
+				try {
+					handler.onGuildMemberUpdate(d);
+				} catch (RuntimeException e) {
+					log.warn("[MejtaDiscord] Guild member update handler failed: {}", redactor.describe(e));
 				}
 			}
 			default -> {

@@ -18,10 +18,12 @@ import com.mejta.mejtacore.api.addon.AddonDefinition;
 import com.mejta.mejtacore.api.addon.AddonInfo;
 import com.mejta.mejtacore.api.audit.AuditActor;
 import com.mejta.mejtacore.api.audit.AuditService;
+import com.mejta.mejtacore.api.chat.ChatService;
 import com.mejta.mejtacore.api.economy.EconomyService;
 import com.mejta.mejtacore.api.metrics.Metrics;
 import com.mejta.mejtacore.api.notify.NotificationService;
 import com.mejta.mejtacore.api.permission.MejtaPermission;
+import com.mejta.mejtacore.api.permission.PermissionService;
 import com.mejta.mejtacore.api.rank.RankService;
 import com.mejta.mejtacore.api.presence.PresenceService;
 import com.mejta.mejtacore.api.server.Scheduler;
@@ -30,6 +32,7 @@ import com.mejta.mejtacore.api.server.ServerCommandProvider;
 import com.mejta.mejtacore.api.storage.DataStore;
 import com.mejta.mejtacore.api.storage.RecordLog;
 import com.mejta.mejtacore.api.storage.RecordLogOptions;
+import com.mejta.mejtacore.chat.ChatManager;
 import com.mejta.mejtacore.commands.ServerCommands;
 import com.mejta.mejtacore.core.MejtaCore;
 import com.mejta.mejtacore.core.TickScheduler;
@@ -38,6 +41,7 @@ import com.mejta.mejtacore.logging.MejtaLog;
 import com.mejta.mejtacore.metrics.MetricRegistry;
 import com.mejta.mejtacore.notify.NotificationBus;
 import com.mejta.mejtacore.permissions.PermissionRegistry;
+import com.mejta.mejtacore.permissions.Permissions;
 import com.mejta.mejtacore.ranks.Ranks;
 import com.mejta.mejtacore.presence.Presence;
 import com.mejta.mejtacore.status.PlayerStatus;
@@ -80,16 +84,19 @@ import com.mejta.mejtacore.storage.RecordLogs;
  * {@code fillEmpty}; {@code MenuIcons} gains {@code filler}, {@code back}, {@code close} and {@code page}.
  *
  * <h2>API version 8 (MejtaCore 1.10.0)</h2>
- * Per-player ranks ({@link #ranks()}): Member, Bronze, Silver and Gold, set by staff or earned by playtime.
- * {@code MejtaPermission#grantedFrom} gives a node to every player from a rank up, and {@code hasPermission}
- * checks ranks as well as operator levels.
+ * Per-player ranks ({@link #ranks()}).
+ *
+ * <h2>API version 9 (MejtaCore 2.0.0)</h2>
+ * Custom named ranks with inheritance, hex colors, gradients and tablist weights; the Permission Sync API
+ * ({@link #permissions()}, {@code getInt}); per-rank view distance; chat formatting and custom join/leave messages
+ * ({@link #chat()}); and priority queue soft slots.
  */
 public final class MejtaCoreAPI {
 	/**
 	 * Version of the public API contract. Incremented when the API changes in a way addons may need
 	 * to check for. Addons should prefer a {@code fabric.mod.json} version range on {@code mejtacore}.
 	 */
-	public static final int API_VERSION = 8;
+	public static final int API_VERSION = 9;
 
 	private MejtaCoreAPI() {
 	}
@@ -280,11 +287,30 @@ public final class MejtaCoreAPI {
 	}
 
 	/**
-	 * Players' ranks (Member, Bronze, Silver, Gold): what rank a player has, values per rank and rank prefixes.
+	 * Players' configurable ranks, inheritance, prefixes and rank management.
 	 *
-	 * @since API version 8
+	 * @since API version 8 (custom named ranks in API version 9)
 	 */
 	public static RankService ranks() {
 		return Ranks.get();
+	}
+
+	/**
+	 * Permission Sync API: check string nodes and read numeric/string perks ({@code getInt}, {@code getMinInt})
+	 * scaled automatically from the player's rank inheritance chain.
+	 *
+	 * @since API version 9
+	 */
+	public static PermissionService permissions() {
+		return Permissions.get();
+	}
+
+	/**
+	 * Shared chat formatting, nicknames, and custom join/leave messages.
+	 *
+	 * @since API version 9
+	 */
+	public static ChatService chat() {
+		return ChatManager.get();
 	}
 }

@@ -3,12 +3,15 @@
 	"id": "mejtadiscord",
 	"version": "${version}",
 	"name": "MejtaDiscord",
-	"description": "Sends MejtaAC anti-cheat alerts to Discord and relays chat between Discord and Minecraft, through MejtaCore.",
+	"description": "Two-way Discord-Minecraft chat, automatic Discord role/rank sync, slash commands, and MejtaAC/GrimAC alert bridging through MejtaCore.",
 	"authors": [
 		"Mejta"
 	],
 	"license": "All-Rights-Reserved",
 	"environment": "*",
+	"mixins": [
+		"mejtadiscord.mixins.json"
+	],
 	"entrypoints": {
 		"mejtacore": [
 			"com.mejta.mejtadiscord.MejtaDiscord"
@@ -19,6 +22,6 @@
 		"minecraft": "~26.1.2",
 		"java": ">=25",
 		"fabric-api": "*",
-		"mejtacore": ">=1.3.0 <2.0.0"
+		"mejtacore": ">=2.0.0 <3.0.0"
 	}
 }

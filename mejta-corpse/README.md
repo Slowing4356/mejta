@@ -82,10 +82,14 @@ Stored in `config/mejta/mejtacorpse.json`. Change them in the file, in MejtaCore
 | `display.show_name` | `true` | Show "<player>'s corpse" above it |
 | `display.show_armor` | `true` | The corpse wears a display copy of the armour it holds |
 | `notify.death_message` | `true` | Tell players where their corpse is when they die |
+| `notify.death_coords_require_perm` | `true` | Require `mejtacorpse.deathcoords` for clickable copy-to-clipboard death coordinates |
 | `audit.looting` | `true` | Record in the audit log when someone other than the owner takes items |
 | `backup.per_player` | `10` (0–100) | Deaths per player whose items are backed up; the oldest go first. `0`: no new backups (existing ones are kept). |
 | `backup.keep_days` | `0` (0–3650) | Days after which a backup is deleted, checked when its owner dies or joins. `0`: only newer deaths replace it. |
 | `backup.notify_owner` | `true` | Tell players when staff restore one of their deaths |
+| `compat.carryon_immunity` | `true` | Prevent CarryOn and similar pickup mods from picking up, carrying, or moving corpse entities |
+| `compass.enabled` | `true` | Sync vanilla Recovery Compasses to newly created corpses and enable `/corpse compass` |
+| `compass.actionbar_hud` | `true` | Show distance and direction to the nearest active corpse in the action bar when holding a Recovery Compass (`mejtacorpse.compass`) |
 
 An expiring corpse only expires while its chunk is loaded, so expiry never loads chunks.
 

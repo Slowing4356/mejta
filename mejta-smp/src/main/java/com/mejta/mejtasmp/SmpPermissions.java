@@ -21,9 +21,24 @@ public final class SmpPermissions {
 	public static final MejtaPermission ANTIALT_ALERTS = MejtaPermission.of("mejtasmp.antialt.alerts", PermissionLevel.MODERATORS)
 			.describedAs("Told when the account limit refuses a player (names only, never addresses)");
 	public static final MejtaPermission ADMIN = MejtaPermission.of("mejtasmp.admin", PermissionLevel.ADMINS)
-			.describedAs("Use /mejtaadmin mejtasmp status");
+			.describedAs("Use /mejtaadmin mejtasmp status and xaero");
+	public static final MejtaPermission XAERO_FAIRPLAY = MejtaPermission.of("mejtasmp.xaero.fairplay", PermissionLevel.ALL)
+			.describedAs("Standard Xaero's fair-play baseline (locks radar and cave mode unless higher permissions override)");
+	public static final MejtaPermission XAERO_MINIMAP = MejtaPermission.of("mejtasmp.xaero.minimap", PermissionLevel.MODERATORS)
+			.describedAs("Allow Xaero's Minimap");
+	public static final MejtaPermission XAERO_WORLDMAP = MejtaPermission.of("mejtasmp.xaero.worldmap", PermissionLevel.MODERATORS)
+			.describedAs("Allow Xaero's World Map");
+	public static final MejtaPermission XAERO_RADAR_MOBS = MejtaPermission.of("mejtasmp.xaero.radar.mobs", PermissionLevel.MODERATORS)
+			.describedAs("Allow entity radar (mobs/entities) on Xaero's Minimap");
+	public static final MejtaPermission XAERO_RADAR_ALL = MejtaPermission.of("mejtasmp.xaero.radar.all", PermissionLevel.MODERATORS)
+			.describedAs("Allow full radar (players and mobs) on Xaero's Minimap");
+	public static final MejtaPermission XAERO_CAVEMODE = MejtaPermission.of("mejtasmp.xaero.cavemode", PermissionLevel.MODERATORS)
+			.describedAs("Allow cave mode on Xaero's Minimap and World Map");
 
-	public static final MejtaPermission[] ALL = {SIDEBAR, LEADERBOARD, DIMENSION_BYPASS, ANTIALT_BYPASS, ANTIALT_ALERTS, ADMIN};
+	public static final MejtaPermission[] ALL = {
+			SIDEBAR, LEADERBOARD, DIMENSION_BYPASS, ANTIALT_BYPASS, ANTIALT_ALERTS, ADMIN,
+			XAERO_FAIRPLAY, XAERO_MINIMAP, XAERO_WORLDMAP, XAERO_RADAR_MOBS, XAERO_RADAR_ALL, XAERO_CAVEMODE
+	};
 
 	/** Whether {@code player} has {@code bypass}: bypass permissions only count while {@code op_bypass.enabled} is on. */
 	public static boolean bypasses(ServerPlayer player, MejtaPermission bypass) {

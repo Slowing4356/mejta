@@ -9,7 +9,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -44,6 +46,7 @@ public final class ConfigFile implements ConfigHandle {
 	private final Path file;
 	private final Path secretsFile;
 	private final Map<String, Object> values = new LinkedHashMap<>();
+	private final Map<String, JsonElement> rawValues = new LinkedHashMap<>();
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 	private JsonObject unknownKeys = new JsonObject();
 	private int storedVersion;
@@ -81,6 +84,30 @@ public final class ConfigFile implements ConfigHandle {
 	public synchronized <T> T get(Setting<T> setting) {
 		requireOwned(setting);
 		return setting.valueClass().cast(values.get(setting.key()));
+	}
+
+	@Override
+	public synchronized Optional<JsonElement> raw(String key) {
+		JsonElement el = rawValues.get(key);
+		return el == null ? Optional.empty() : Optional.of(el.deepCopy());
+	}
+
+	@Override
+	public void setRaw(String key, JsonElement value) {
+		if (!spec.rawSections().containsKey(key)) {
+			throw new IllegalArgumentException("Raw section '" + key + "' is not part of config '" + id + "'");
+		}
+		Objects.requireNonNull(value, "value");
+		boolean changed;
+		synchronized (this) {
+			JsonElement copy = value.deepCopy();
+			JsonElement old = rawValues.put(key, copy);
+			changed = !Objects.equals(old, copy);
+			dirty |= changed;
+		}
+		if (changed) {
+			fireChanged();
+		}
 	}
 
 	@Override
@@ -279,8 +306,20 @@ public final class ConfigFile implements ConfigHandle {
 		}
 		applySecrets(secrets);
 
+		for (Map.Entry<String, Supplier<JsonElement>> entry : spec.rawSections().entrySet()) {
+			JsonElement element = json.get(entry.getKey());
+			if (element != null && !element.isJsonNull()) {
+				rawValues.put(entry.getKey(), element.deepCopy());
+			} else {
+				rawValues.put(entry.getKey(), entry.getValue().get().deepCopy());
+				dirty = true;
+			}
+		}
+
 		for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
-			if (!entry.getKey().equals(ConfigSpec.VERSION_KEY) && spec.setting(entry.getKey()).isEmpty()) {
+			if (!entry.getKey().equals(ConfigSpec.VERSION_KEY)
+					&& spec.setting(entry.getKey()).isEmpty()
+					&& !spec.rawSections().containsKey(entry.getKey())) {
 				unknownKeys.add(entry.getKey(), entry.getValue());
 			}
 		}
@@ -390,6 +429,10 @@ public final class ConfigFile implements ConfigHandle {
 		for (Setting<?> setting : spec.settings()) {
 			values.put(setting.key(), setting.defaultValue());
 		}
+		rawValues.clear();
+		for (Map.Entry<String, Supplier<JsonElement>> entry : spec.rawSections().entrySet()) {
+			rawValues.put(entry.getKey(), entry.getValue().get().deepCopy());
+		}
 	}
 
 	private String serialize() {
@@ -398,6 +441,12 @@ public final class ConfigFile implements ConfigHandle {
 		for (Setting<?> setting : spec.settings()) {
 			if (!setting.isSecret()) {
 				out.add(setting.key(), encode(values.get(setting.key())));
+			}
+		}
+		for (String key : spec.rawSections().keySet()) {
+			JsonElement el = rawValues.get(key);
+			if (el != null) {
+				out.add(key, el);
 			}
 		}
 		for (Map.Entry<String, JsonElement> entry : unknownKeys.entrySet()) {

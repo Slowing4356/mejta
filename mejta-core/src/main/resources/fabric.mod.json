@@ -21,6 +21,9 @@
 			"com.mejta.mejtacore.core.MejtaCoreServer"
 		]
 	},
+	"mixins": [
+		"mejtacore.mixins.json"
+	],
 	"depends": {
 		"fabricloader": ">=0.19.5",
 		"minecraft": "~26.1.2",

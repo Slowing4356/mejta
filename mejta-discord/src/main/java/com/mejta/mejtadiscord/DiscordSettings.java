@@ -1,8 +1,13 @@
 package com.mejta.mejtadiscord;
 
+import java.util.List;
+import java.util.Locale;
+
 import com.mejta.mejtacore.api.config.ConfigSpec;
 import com.mejta.mejtacore.api.config.Setting;
 import com.mejta.mejtacore.api.notify.Severity;
+import com.mejta.mejtacore.api.rank.Rank;
+import com.mejta.mejtadiscord.sync.RoleSyncService;
 import com.mejta.mejtadiscord.text.ChatFormat;
 import com.mejta.mejtadiscord.text.Routing;
 import com.mejta.mejtadiscord.text.WebhookUrls;
@@ -14,7 +19,7 @@ import com.mejta.mejtadiscord.text.WebhookUrls;
  */
 public final class DiscordSettings {
 	/** Notification webhooks by the name used in {@code notify.routing}. Declared first: validators below use it. */
-	public static final java.util.List<String> WEBHOOK_NAMES = java.util.List.of("default", "alerts", "staff");
+	public static final List<String> WEBHOOK_NAMES = List.of("default", "alerts", "staff");
 
 	public static final Setting<Boolean> ENABLED = Setting.bool("enabled", true)
 			.describedAs("Master switch. With no webhook URL or bot token set, MejtaDiscord sends and receives nothing.");
@@ -40,7 +45,7 @@ public final class DiscordSettings {
 			.validatedBy(WebhookUrls::isAvatarTemplate)
 			.describedAs("Picture shown on notification messages (HTTPS URL); empty uses the webhook's own");
 
-	// ---------------------------------------------------------------- Minecraft chat to Discord
+	// ---------------------------------------------------------------- Minecraft chat & events to Discord
 	public static final Setting<Boolean> CHAT_TO_DISCORD = Setting.bool("chat.to_discord.enabled", true)
 			.describedAs("Send Minecraft chat to Discord through chat.webhook.url");
 	public static final Setting<String> CHAT_WEBHOOK = webhook("chat.webhook.url",
@@ -48,21 +53,29 @@ public final class DiscordSettings {
 	public static final Setting<String> CHAT_USERNAME = Setting.string("chat.to_discord.username", "{player}")
 			.validatedBy(text -> !text.isBlank() && text.length() <= 80)
 			.describedAs("Name shown on relayed chat messages; {player} is the player's name");
-	public static final Setting<String> CHAT_AVATAR = Setting.string("chat.to_discord.avatar_url", "")
+	public static final Setting<String> CHAT_AVATAR = Setting.string("chat.to_discord.avatar_url", "https://mc-heads.net/avatar/{uuid}/128")
 			.validatedBy(WebhookUrls::isAvatarTemplate)
-			.describedAs("Picture shown on relayed chat messages, with {uuid} and {player} placeholders, for example a skin-head "
-					+ "service. Discord fetches it, so the player's UUID or name reaches that service. Empty: the webhook's own picture.");
-	public static final Setting<Boolean> CHAT_JOIN_LEAVE = Setting.bool("chat.to_discord.join_leave", false)
-			.describedAs("Also post join and leave messages. Vanished staff are never announced.");
+			.describedAs("Picture shown on relayed chat messages, with {uuid} and {player} placeholders. Empty: the webhook's own picture.");
+	public static final Setting<Boolean> CHAT_JOIN_LEAVE = Setting.bool("chat.to_discord.join_leave", true)
+			.describedAs("Post color-coded join and leave embeds with player head thumbnails. Vanished staff are never announced.");
+	public static final Setting<Boolean> CHAT_DEATHS = Setting.bool("chat.to_discord.deaths", true)
+			.describedAs("Post player death embeds to the chat webhook. Vanished staff are never announced.");
+	public static final Setting<Boolean> CHAT_ADVANCEMENTS = Setting.bool("chat.to_discord.advancements", true)
+			.describedAs("Post player advancement embeds to the chat webhook. Vanished staff are never announced.");
 
-	// ---------------------------------------------------------------- Discord chat to Minecraft
+	// ---------------------------------------------------------------- Discord chat & bot to Minecraft
 	public static final Setting<Boolean> CHAT_TO_MINECRAFT = Setting.bool("chat.to_minecraft.enabled", true).experimental()
 			.describedAs("Show messages from the Discord chat channel in Minecraft. Needs bot.token and chat.to_minecraft.channel_id, "
 					+ "and the bot's Message Content intent enabled in the Discord Developer Portal.");
 	public static final Setting<String> BOT_TOKEN = Setting.string("bot.token", "")
 			.validatedBy(WebhookUrls::isTokenShapeOrEmpty)
 			.secret()
-			.describedAs("Discord bot token (Developer Portal > Bot > Reset Token), without 'Bot '. Only used to read the chat channel.");
+			.describedAs("Discord bot token (Developer Portal > Bot > Reset Token), without 'Bot '.");
+	public static final Setting<Boolean> SLASH_COMMANDS_ENABLED = Setting.bool("bot.slash_commands.enabled", true)
+			.describedAs("Register and handle /players, /tps, and /link Discord slash commands when bot.token is configured.");
+	public static final Setting<String> BOT_APPLICATION_ID = Setting.string("bot.application_id", "")
+			.validatedBy(WebhookUrls::isSnowflakeOrEmpty)
+			.describedAs("Optional Discord Application ID for slash commands; automatically learned from Gateway READY when empty.");
 	public static final Setting<String> CHAT_CHANNEL = Setting.string("chat.to_minecraft.channel_id", "")
 			.validatedBy(WebhookUrls::isSnowflakeOrEmpty)
 			.describedAs("ID of the Discord channel relayed into Minecraft (Developer Mode > right-click the channel > Copy Channel ID)");
@@ -79,6 +92,35 @@ public final class DiscordSettings {
 			.validatedBy(text -> text.length() <= 2000)
 			.describedAs("Comma-separated words replaced by asterisks in Discord messages shown in Minecraft");
 
+	// ---------------------------------------------------------------- Discord Role <-> MejtaCore Rank sync
+	public static final Setting<Boolean> SYNC_ENABLED = Setting.bool("sync.enabled", false)
+			.describedAs("Automatically sync Discord roles & Server Booster status to MejtaCore ranks for /link'd players.");
+	public static final Setting<String> SYNC_GUILD_ID = Setting.string("sync.guild_id", "")
+			.validatedBy(WebhookUrls::isSnowflakeOrEmpty)
+			.describedAs("Discord Server (Guild) ID used for role sync and guild slash commands.");
+	public static final Setting<String> SYNC_BOOSTER_ROLE_ID = Setting.string("sync.booster_role_id", "")
+			.validatedBy(WebhookUrls::isSnowflakeOrEmpty)
+			.describedAs("Optional Server Booster role ID (Discord native premium_since boosting is also detected automatically).");
+	public static final Setting<String> SYNC_BOOSTER_RANK = Setting.string("sync.booster_rank", "nitro")
+			.validatedBy(DiscordSettings::isValidRankIdOrEmpty)
+			.describedAs("MejtaCore rank ID granted to Discord Server Boosters (empty to disable booster sync).");
+	public static final Setting<String> SYNC_ROLE_MAPPINGS = Setting.string("sync.role_mappings", "")
+			.validatedBy(RoleSyncService::isValidMappings)
+			.describedAs("Comma-separated Discord roleId=rankId mappings, e.g. '111111111111=basic,222222222222=plus'.");
+	public static final Setting<Integer> SYNC_INTERVAL_MINUTES = Setting.integer("sync.interval_minutes", 5, 1, 60)
+			.describedAs("How often (in minutes) to re-check linked players' Discord roles and boost status.");
+
+	// ---------------------------------------------------------------- GrimAC alert bridge
+	public static final Setting<Boolean> GRIMAC_ENABLED = Setting.bool("grimac.enabled", true)
+			.describedAs("Forward GrimAC anti-cheat flag alerts to Discord when GrimAC is installed.");
+	public static final Setting<String> GRIMAC_WEBHOOK = Setting.string("grimac.webhook", "alerts")
+			.validatedBy(DiscordSettings::isValidWebhookTarget)
+			.describedAs("Target webhook for GrimAC alerts: default, alerts, or staff.");
+	public static final Setting<Integer> GRIMAC_MIN_VL = Setting.integer("grimac.min_vl", 1, 1, 1000)
+			.describedAs("Minimum GrimAC violation level before sending a Discord alert.");
+	public static final Setting<Integer> GRIMAC_COOLDOWN_SECONDS = Setting.integer("grimac.cooldown_seconds", 3, 0, 60)
+			.describedAs("Per-player, per-check cooldown in seconds between GrimAC Discord alerts (0 disables).");
+
 	// ---------------------------------------------------------------- delivery
 	public static final Setting<Integer> MAX_ATTEMPTS = Setting.integer("delivery.max_attempts", 5, 1, 10)
 			.describedAs("Attempts per message when Discord or the network fails, before it is dropped (rate limits are always waited out)");
@@ -87,14 +129,28 @@ public final class DiscordSettings {
 
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(ENABLED, WEBHOOK_DEFAULT, WEBHOOK_ALERTS, WEBHOOK_STAFF, NOTIFY_ROUTING, NOTIFY_MIN_SEVERITY, NOTIFY_USERNAME, NOTIFY_AVATAR,
-					CHAT_TO_DISCORD, CHAT_WEBHOOK, CHAT_USERNAME, CHAT_AVATAR, CHAT_JOIN_LEAVE,
-					CHAT_TO_MINECRAFT, BOT_TOKEN, CHAT_CHANNEL, CHAT_FORMAT, CHAT_MAX_LENGTH, CHAT_RATE, CHAT_GLOBAL_RATE, CHAT_WORD_FILTER,
+					CHAT_TO_DISCORD, CHAT_WEBHOOK, CHAT_USERNAME, CHAT_AVATAR, CHAT_JOIN_LEAVE, CHAT_DEATHS, CHAT_ADVANCEMENTS,
+					CHAT_TO_MINECRAFT, BOT_TOKEN, SLASH_COMMANDS_ENABLED, BOT_APPLICATION_ID, CHAT_CHANNEL, CHAT_FORMAT, CHAT_MAX_LENGTH,
+					CHAT_RATE, CHAT_GLOBAL_RATE, CHAT_WORD_FILTER,
+					SYNC_ENABLED, SYNC_GUILD_ID, SYNC_BOOSTER_ROLE_ID, SYNC_BOOSTER_RANK, SYNC_ROLE_MAPPINGS, SYNC_INTERVAL_MINUTES,
+					GRIMAC_ENABLED, GRIMAC_WEBHOOK, GRIMAC_MIN_VL, GRIMAC_COOLDOWN_SECONDS,
 					MAX_ATTEMPTS, QUEUE_SIZE)
 			.build();
 
 	static boolean isValidRouting(String text) {
 		Routing routing = Routing.parse(text);
 		return text.length() <= 500 && routing.problems().isEmpty() && WEBHOOK_NAMES.containsAll(routing.targets());
+	}
+
+	static boolean isValidRankIdOrEmpty(String text) {
+		if (text == null || text.isEmpty()) {
+			return true;
+		}
+		return Rank.ID_PATTERN.matcher(text.strip().toLowerCase(Locale.ROOT)).matches();
+	}
+
+	static boolean isValidWebhookTarget(String text) {
+		return text != null && WEBHOOK_NAMES.contains(text.strip().toLowerCase(Locale.ROOT));
 	}
 
 	private static Setting<String> webhook(String key, String description) {

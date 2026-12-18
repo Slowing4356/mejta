@@ -1,5 +1,9 @@
 package com.mejta.mejtacore.ranks;
 
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.network.chat.Component;
@@ -8,16 +12,16 @@ import net.minecraft.server.ServerScoreboard;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.scores.PlayerTeam;
 
+import com.mejta.mejtacore.api.chat.TextFormatter;
 import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.rank.Rank;
 import com.mejta.mejtacore.core.CoreSettings;
 import com.mejta.mejtacore.core.ServerHolder;
 
 /**
- * Shows rank prefixes before names in chat, the tab list and above heads, with one scoreboard team per rank
- * ({@code ranks.show_prefix}). The team names sort Gold first in the tab list. A player who is already in a team that
- * is not one of these keeps it and shows no prefix. Teammates do not see each other while invisible, so a rank gives
- * no advantage.
+ * Shows rank prefixes before names in the tab list and above heads, sorting the tab list by each rank's configured
+ * {@link Rank#weight()} descending (higher weight sorts first). Players already in a non-MejtaCore scoreboard team
+ * keep their team.
  */
 public final class RankTeams {
 	private static final String PREFIX = "mejta_rank_";
@@ -37,30 +41,51 @@ public final class RankTeams {
 		}));
 	}
 
-	/** Team name per rank: {@code mejta_rank_1_gold} sorts before {@code mejta_rank_3_bronze}. */
-	static String teamName(Rank rank) {
-		return PREFIX + (Rank.values().length - rank.ordinal()) + "_" + rank.id();
+	/**
+	 * Tablist-sortable scoreboard team name: higher {@link Rank#weight()} gets a smaller inverted 5-digit prefix
+	 * so it sorts earlier alphabetically in Minecraft's tab list.
+	 */
+	public static String teamName(Rank rank) {
+		int clamped = Math.max(-50_000, Math.min(99_999, rank.weight()));
+		int sortKey = Math.max(0, 99_999 - clamped);
+		return String.format(Locale.ROOT, "%s%05d_%s", PREFIX, sortKey, rank.id());
 	}
 
 	private static void refreshAll(MinecraftServer server, ConfigHandle config) {
 		ServerScoreboard scoreboard = server.getScoreboard();
 		boolean show = config.get(CoreSettings.RANKS_SHOW_PREFIX);
-		for (Rank rank : Rank.values()) {
-			if (rank == Rank.MEMBER) {
-				continue;
-			}
-			PlayerTeam team = scoreboard.getPlayerTeam(teamName(rank));
-			if (team == null && show) {
-				team = scoreboard.addPlayerTeam(teamName(rank));
-			}
-			if (team != null) {
-				team.setPlayerPrefix(Ranks.get().prefix(rank).copy().append(Component.literal(" ")));
-				team.setSeeFriendlyInvisibles(false);
+		Set<String> validTeams = new HashSet<>();
+		if (show) {
+			for (Rank rank : Ranks.get().ranks()) {
+				String name = teamName(rank);
+				validTeams.add(name);
+				PlayerTeam team = scoreboard.getPlayerTeam(name);
+				if (team == null) {
+					team = scoreboard.addPlayerTeam(name);
+				}
+				configureTeam(team, rank);
 			}
 		}
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			apply(server, config, player);
 		}
+		// Remove stale rank teams left over after weight or rank-list changes
+		for (PlayerTeam team : java.util.List.copyOf(scoreboard.getPlayerTeams())) {
+			if (team.getName().startsWith(PREFIX) && !validTeams.contains(team.getName())) {
+				scoreboard.removePlayerTeam(team);
+			}
+		}
+	}
+
+	private static void configureTeam(PlayerTeam team, Rank rank) {
+		Component prefixComp = Ranks.get().prefix(rank);
+		team.setPlayerPrefix(prefixComp.getString().isEmpty()
+				? Component.empty()
+				: prefixComp.copy().append(Component.literal(" ")));
+		if (rank.hasColor()) {
+			team.setColor(TextFormatter.nearestChatColor(rank.colorRgb()));
+		}
+		team.setSeeFriendlyInvisibles(false);
 	}
 
 	static void apply(MinecraftServer server, ConfigHandle config, ServerPlayer player) {
@@ -68,16 +93,16 @@ public final class RankTeams {
 		String name = player.getScoreboardName();
 		PlayerTeam current = scoreboard.getPlayersTeam(name);
 		if (current != null && !current.getName().startsWith(PREFIX)) {
-			return; // another mod's or the server's own team
+			return;
 		}
 		Rank rank = Ranks.get().rank(player.getUUID());
 		PlayerTeam target = null;
-		if (config.get(CoreSettings.RANKS_SHOW_PREFIX) && rank != Rank.MEMBER) {
-			target = scoreboard.getPlayerTeam(teamName(rank));
+		if (config.get(CoreSettings.RANKS_SHOW_PREFIX)) {
+			String tName = teamName(rank);
+			target = scoreboard.getPlayerTeam(tName);
 			if (target == null) {
-				target = scoreboard.addPlayerTeam(teamName(rank));
-				target.setPlayerPrefix(Ranks.get().prefix(rank).copy().append(Component.literal(" ")));
-				target.setSeeFriendlyInvisibles(false);
+				target = scoreboard.addPlayerTeam(tName);
+				configureTeam(target, rank);
 			}
 		}
 		if (current == target) {

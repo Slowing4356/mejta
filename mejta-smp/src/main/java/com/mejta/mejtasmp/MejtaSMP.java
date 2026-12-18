@@ -1,16 +1,20 @@
 package com.mejta.mejtasmp;
 
 import java.nio.file.Path;
+import java.util.UUID;
 
 import org.slf4j.Logger;
 
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,6 +33,8 @@ import com.mejta.mejtasmp.stats.StatBook;
 import com.mejta.mejtasmp.util.ScopedDataStore;
 import com.mejta.mejtasmp.world.Dimensions;
 import com.mejta.mejtasmp.world.WorldRules;
+import com.mejta.mejtasmp.xaero.XaeroControl;
+import com.mejta.mejtasmp.xp.XpClumps;
 
 /**
  * MejtaSMP entrypoint: SMP gameplay settings for servers running MejtaCore. Server-side only; vanilla
@@ -50,7 +56,7 @@ public final class MejtaSMP implements MejtaAddon {
 				.name("MejtaSMP")
 				.version(FabricLoader.getInstance().getModContainer(ID)
 						.map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown"))
-				.description("SMP features: AFK protection, scoreboards, item and XP clumping, infinite trades, sleep, dimensions, account limit")
+				.description("SMP features: AFK protection, scoreboards, item and XP clumping, Xaero map control, infinite trades, sleep, dimensions, account limit")
 				.icon("minecraft:totem_of_undying")
 				.config(SmpSettings.SPEC)
 				.permissions(SmpPermissions.ALL)
@@ -60,16 +66,63 @@ public final class MejtaSMP implements MejtaAddon {
 					store = new ScopedDataStore(MejtaCoreAPI.dataStore(ID));
 					scoreboards = new Scoreboards(config, new StatBook(store), store);
 					antiAlt = new AntiAlt(config, store);
+					XpClumps.init(config, log);
+					XaeroControl.init(config);
 					ScoreMenus.register();
 					MejtaCoreAPI.registerServerCommands(ID, (root, buildContext) -> root
 							.then(Commands.literal("status")
 									.requires(MejtaCoreAPI.requires(SmpPermissions.ADMIN))
 									.executes(c -> {
+										String otherXpMod = XpClumps.otherClumpMod();
+										String xaeroState = config.get(SmpSettings.XAERO_ENABLED)
+												? "on (default fair-play: " + (config.get(SmpSettings.XAERO_DEFAULT_FAIRPLAY) ? "on" : "off") + ")"
+												: "off";
+										String xpNote = otherXpMod != null
+												? "; XP clump mod detected: " + otherXpMod + " (respected: " + config.get(SmpSettings.XP_RESPECT_OTHER_CLUMP_MODS) + ")"
+												: "";
 										c.getSource().sendSystemMessage(Component.literal("MejtaSMP: " + scoreboards.book().size() + " player(s) with stats, "
-												+ antiAlt.counted() + " counted by the account limit; data scope "
+												+ antiAlt.counted() + " counted by the account limit; Xaero control: " + xaeroState
+												+ xpNote + "; data scope "
 												+ (store.scope().isEmpty() ? "server" : store.scope())).withStyle(ChatFormatting.GOLD));
 										return 1;
-									})));
+									}))
+							.then(Commands.literal("xaero")
+									.requires(MejtaCoreAPI.requires(SmpPermissions.ADMIN))
+									.executes(c -> {
+										boolean enabled = config.get(SmpSettings.XAERO_ENABLED);
+										boolean defaultFp = config.get(SmpSettings.XAERO_DEFAULT_FAIRPLAY);
+										c.getSource().sendSystemMessage(Component.literal("Xaero control: " + (enabled ? "enabled" : "disabled")
+												+ ", default fair-play: " + (defaultFp ? "on" : "off")).withStyle(ChatFormatting.GOLD));
+										ServerPlayer self = c.getSource().getPlayer();
+										if (self != null) {
+											XaeroControl.XaeroPerms perms = XaeroControl.readPerms(self);
+											c.getSource().sendSystemMessage(Component.literal("Your effective rules: "
+													+ XaeroControl.describe(perms, defaultFp)).withStyle(ChatFormatting.GRAY));
+										}
+										return 1;
+									})
+									.then(Commands.literal("sync")
+											.executes(c -> {
+												MinecraftServer srv = c.getSource().getServer();
+												XaeroControl.applyAll(srv, config);
+												int count = srv.getPlayerList().getPlayers().size();
+												c.getSource().sendSystemMessage(Component.literal("Synced Xaero control rules to " + count + " online player(s).")
+														.withStyle(ChatFormatting.GREEN));
+												return 1;
+											}))
+									.then(Commands.argument("player", EntityArgument.player())
+											.executes(c -> {
+												ServerPlayer target = EntityArgument.getPlayer(c, "player");
+												boolean defaultFp = config.get(SmpSettings.XAERO_DEFAULT_FAIRPLAY);
+												XaeroControl.XaeroPerms perms = XaeroControl.readPerms(target);
+												c.getSource().sendSystemMessage(Component.literal("Xaero rules for " + target.getGameProfile().name()
+														+ ": " + XaeroControl.describe(perms, defaultFp)).withStyle(ChatFormatting.GOLD));
+												c.getSource().sendSystemMessage(Component.literal("Permissions: fairplay=" + perms.fairplay()
+														+ ", minimap=" + perms.minimap() + ", worldmap=" + perms.worldmap()
+														+ ", radar.mobs=" + perms.radarMobs() + ", radar.all=" + perms.radarAll()
+														+ ", cavemode=" + perms.caveMode()).withStyle(ChatFormatting.GRAY));
+												return 1;
+											}))));
 					config.addChangeListener(MejtaSMP::settingsChanged);
 					registerEvents();
 					log.info("MejtaSMP initialized");
@@ -96,6 +149,27 @@ public final class MejtaSMP implements MejtaAddon {
 			ServerPlayer player = handler.player;
 			if (antiAlt.onJoin(player)) {
 				scoreboards.onJoin(player);
+				UUID id = player.getUUID();
+				MejtaCoreAPI.scheduler().runLater(2, () -> {
+					MinecraftServer srv = server;
+					if (srv != null) {
+						ServerPlayer live = srv.getPlayerList().getPlayer(id);
+						if (live != null) {
+							XaeroControl.apply(live, config);
+						}
+					}
+				});
+			}
+		});
+		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> XaeroControl.apply(player, config));
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> XaeroControl.apply(newPlayer, config));
+		MejtaCoreAPI.ranks().addRankListener((uuid, before, after) -> {
+			MinecraftServer srv = server;
+			if (srv != null) {
+				ServerPlayer live = srv.getPlayerList().getPlayer(uuid);
+				if (live != null) {
+					XaeroControl.apply(live, config);
+				}
 			}
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
@@ -125,6 +199,7 @@ public final class MejtaSMP implements MejtaAddon {
 				WorldRules.apply(s, config);
 				scoreboards.applyTabList(s);
 				scoreboards.update(s);
+				XaeroControl.applyAll(s, config);
 			});
 		}
 	}

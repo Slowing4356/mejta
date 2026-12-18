@@ -297,4 +297,63 @@ class BridgeTest {
 			slowRetry.close(java.time.Duration.ZERO);
 		}
 	}
+
+	@Test
+	void startsGatewayForSlashCommandsAndSyncAndForwardsEvents() throws Exception {
+		List<String> extra = new CopyOnWriteArrayList<>();
+		Bridge b = new Bridge(HttpClient.newHttpClient(), new Redactor(), LOG, new Bridge.Events() {
+			@Override
+			public void inbound(Inbound message) {
+				inbound.add(message);
+			}
+
+			@Override
+			public void gatewayReady(String botUserId, String applicationId) {
+				extra.add("ready:" + applicationId);
+			}
+
+			@Override
+			public void interaction(JsonObject interaction) {
+				extra.add("interaction:" + interaction.get("id").getAsString());
+			}
+
+			@Override
+			public void guildMemberUpdate(JsonObject member) {
+				extra.add("member:" + member.get("guild_id").getAsString());
+			}
+		}, gateway.uri(), 10);
+		try {
+			// Even with chatToMinecraft=false and empty channelId, slashCommandsEnabled + syncEnabled starts gateway with SYNC_INTENTS.
+			b.apply(new Bridge.Config(true, Map.of("default", alertsUrl), chatUrl, true, false, TOKEN, "", 3, 50, true, true));
+			FakeGateway.Conn conn = gateway.next(3000);
+			assertNotNull(conn, "gateway started for slash/sync");
+			conn.hello(45_000);
+			JsonObject identify = conn.expect(2, 3000);
+			assertEquals(GatewayClient.SYNC_INTENTS, identify.getAsJsonObject("d").get("intents").getAsInt());
+
+			JsonObject ready = new JsonObject();
+			ready.addProperty("session_id", "s1");
+			JsonObject user = new JsonObject();
+			user.addProperty("id", "999");
+			ready.add("user", user);
+			JsonObject app = new JsonObject();
+			app.addProperty("id", "888");
+			ready.add("application", app);
+			conn.dispatch("READY", 1, ready);
+			assertTrue(WebhookClientTest.waitFor(() -> extra.contains("ready:888")));
+			assertEquals("888", b.applicationId().orElse(""));
+
+			JsonObject inter = new JsonObject();
+			inter.addProperty("id", "i-42");
+			conn.dispatch("INTERACTION_CREATE", 2, inter);
+			assertTrue(WebhookClientTest.waitFor(() -> extra.contains("interaction:i-42")));
+
+			JsonObject mem = new JsonObject();
+			mem.addProperty("guild_id", "g-99");
+			conn.dispatch("GUILD_MEMBER_UPDATE", 3, mem);
+			assertTrue(WebhookClientTest.waitFor(() -> extra.contains("member:g-99")));
+		} finally {
+			b.close(java.time.Duration.ZERO);
+		}
+	}
 }

@@ -3,7 +3,8 @@
 MejtaSMP (mod ID `mejtasmp`) adds the things a survival multiplayer server usually wants, for servers running **MejtaCore**. Every feature can be switched off or tuned in its settings:
 - **AFK protection:** AFK players cannot be hurt by other players.
 - **Scoreboards:** a sidebar with your stats or a top list, a `/leaderboard` menu, and an optional score in the player list.
-- **Less lag from drops:** item and XP clumping, and dropped items merging into piles bigger than a stack, labelled with their size.
+- **Less lag from drops:** item and XP clumping (with auto-detection of other XP clumping mods and per-orb cap), and dropped items merging into piles bigger than a stack, labelled with their size.
+- **Xaero's Minimap & World Map control:** per-player/per-rank fair-play, minimap, world map, mob/full radar, and cave mode rules sent automatically on join, dimension change, respawn, rank change, and config reload.
 - **World rules:** infinite villager trades, one-player sleep, Nether and End toggles, and the locator bar off.
 - **Account limit:** a cap on accounts per internet address.
 
@@ -11,14 +12,14 @@ It is server-side only: menus are plain chests and the sidebar is a vanilla scor
 
 | | |
 |---|---|
-| Version | 1.1.0 |
+| Version | 2.0.0 |
 | Minecraft | 26.1.2, Fabric Loader 0.19.5 or newer, Fabric API 0.155.3+26.1.2, Java 25 |
-| Requires | MejtaCore 1.9.0 (any version from 1.9.0 up to, not including, 2.0.0 is accepted) |
+| Requires | MejtaCore 2.0.0 (any version from 2.0.0 up to, not including, 3.0.0 is accepted) |
 | Other libraries | None |
 
 ## Installing
 
-1. Put `mejtacore-1.10.0.jar`, `mejtasmp-1.1.0.jar` and Fabric API in the server's `mods/` folder.
+1. Put `mejtacore-2.0.0.jar`, `mejtasmp-2.0.0.jar` and Fabric API in the server's `mods/` folder.
 2. Start the server. The settings file `config/mejta/mejtasmp.json` is created on first start.
 3. Change settings in MejtaCore's settings menu (`/mejtaadmin config menu mejtasmp`). The settings are grouped there: AFK protection, Scoreboard, XP, Drops, Villagers, Sleep, Dimensions and Antialt.
 
@@ -48,7 +49,7 @@ Kills, deaths, play time and mob kills come from the game's own statistics; kill
 
 ### Items and experience
 
-- **XP clumps:** experience orbs near each other merge into one orb, whatever their values, like the Clumps mod. One orb holds up to 32,767 experience, the most the game can save.
+- **XP clumps:** experience orbs near each other merge into one orb, whatever their values, like the Clumps mod. Each merged orb is capped at `xp.max_orb_value` (default 2,500; up to 32,767). When `xp.respect_other_clump_mods` is on (default), MejtaSMP automatically disables its XP clumping if another XP clumping mod (`clumps`, `xpclumps`, `clumped`, `getittogetherdrops`) is installed.
 - **Instant XP pickup:** a player takes a whole orb at once. Mending works as usual.
 - **Wider item merging:** equal dropped items merge from up to `drops.merge_radius` blocks away (vanilla: half a block), like Get It Together, Drops! As in vanilla, items that never stack (tools, armour, potions) do not merge, so farms full of them cost nothing extra.
 - **Piles (experimental):** dropped items merge into piles bigger than a stack. 1,000 cobblestone from a farm is one item entity instead of 16, with "Cobblestone ×1,000" above it. A player, hopper or mob takes a stack at a time, as from any item. See [How piles never duplicate items](#how-piles-never-duplicate-items).
@@ -79,7 +80,8 @@ Players behind the same home connection share an address, so raise `antialt.max_
 | `/sb` | `mejtasmp.sidebar` | Menu to pick your sidebar |
 | `/sb off\|stats\|kills\|playtime` | `mejtasmp.sidebar` | Pick it directly |
 | `/leaderboard`, `/lb` | `mejtasmp.leaderboard` | The leaderboard menu |
-| `/mejtaadmin mejtasmp status` | `mejtasmp.admin` | Players with stats, accounts counted by the limit, and the data scope |
+| `/mejtaadmin mejtasmp status` | `mejtasmp.admin` | Players with stats, accounts counted by the limit, Xaero status, and the data scope |
+| `/mejtaadmin mejtasmp xaero [player\|sync]` | `mejtasmp.admin` | Inspect Xaero control status or a player's effective rules, or re-sync online players |
 
 ## Permissions
 
@@ -92,7 +94,13 @@ Change their levels in `config/mejta/mejtacore.permissions.json`.
 | `mejtasmp.dimensions.bypass` | 3 (admins) | Only while `op_bypass.enabled` is on: using portals into a closed dimension |
 | `mejtasmp.antialt.bypass` | 1 (moderators) | Only while `op_bypass.enabled` is on: never refused by the account limit, and not counted in it |
 | `mejtasmp.antialt.alerts` | 1 (moderators) | Told when the account limit refuses someone |
-| `mejtasmp.admin` | 3 (admins) | `status` |
+| `mejtasmp.admin` | 3 (admins) | `status` and `xaero` |
+| `mejtasmp.xaero.fairplay` | 0 (everyone) | Xaero's fair-play baseline (radar and cave mode locked unless higher permissions override) |
+| `mejtasmp.xaero.minimap` | 1 (moderators) | Allow Xaero's Minimap |
+| `mejtasmp.xaero.worldmap` | 1 (moderators) | Allow Xaero's World Map |
+| `mejtasmp.xaero.radar.mobs` | 1 (moderators) | Allow mob/entity radar on Xaero's Minimap |
+| `mejtasmp.xaero.radar.all` | 1 (moderators) | Allow full radar (players + mobs) on Xaero's Minimap |
+| `mejtasmp.xaero.cavemode` | 1 (moderators) | Allow cave mode on Xaero's Minimap & World Map |
 
 ## Settings
 
@@ -112,6 +120,8 @@ Stored in `config/mejta/mejtasmp.json`. Change them in the file, in MejtaCore's 
 | `xp.clump` | `true` | Orbs near each other merge into one |
 | `xp.clump_radius` | `2.0` (0.5–8) | How close orbs must be to merge, in blocks |
 | `xp.instant_pickup` | `true` | Take a whole orb at once |
+| `xp.respect_other_clump_mods` | `true` | Disable MejtaSMP XP clumping when another XP clumping mod is loaded |
+| `xp.max_orb_value` | `2500` (1–32767) | Maximum experience one merged orb may hold |
 | `drops.merge_radius` | `1.5` (0.5–8) | How close equal dropped items must be to merge, in blocks (vanilla 0.5) |
 | `drops.stack_beyond_max` | `true` | **Experimental.** Piles bigger than a stack |
 | `drops.max_pile` | `50000` (64–1000000) | Most items in one pile |
@@ -125,6 +135,8 @@ Stored in `config/mejta/mejtasmp.json`. Change them in the file, in MejtaCore's 
 | `antialt.max_online` | `2` (1–20) | Accounts online at once from one address |
 | `antialt.max_accounts` | `0` (0–50) | Different accounts that may ever join from one address; `0` = no limit |
 | `antialt.kick_message` | `Too many accounts from your connection.` | Shown to a refused player |
+| `xaero.enabled` | `true` | Send Xaero's Minimap & World Map control codes per player based on permissions |
+| `xaero.default_fairplay` | `true` | Lock radar and cave mode for players who lack radar/cave mode permissions |
 
 `sleep.percentage` and `dimensions.locator_bar` are game rules (`players_sleeping_percentage`, `locator_bar`): MejtaSMP sets them when the server starts and when the setting changes. Set the setting to `-1` or `VANILLA` to manage the rule with `/gamerule` instead.
 

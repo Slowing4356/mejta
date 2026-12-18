@@ -82,6 +82,8 @@ public final class CrateCommands {
 						.then(Commands.argument("player", GameProfileArgument.gameProfile())
 								.requires(MejtaCoreAPI.requires(CratePermissions.ADMIN))
 								.executes(CrateCommands::showOthersKeys)))
+				.then(Commands.literal("claim")
+						.executes(c -> MejtaCrates.claimService().claimFor(c.getSource().getPlayerOrException())))
 				.then(Commands.literal("give")
 						.requires(MejtaCoreAPI.requires(CratePermissions.GIVE))
 						.then(Commands.argument("player", GameProfileArgument.gameProfile())
@@ -435,7 +437,64 @@ public final class CrateCommands {
 								c.getSource().sendSystemMessage(Component.literal("  " + b.crate() + " at " + b.position()).withStyle(ChatFormatting.GRAY));
 							}
 							return blocks.size();
-						})));
+						})))
+				.then(Commands.literal("keyall")
+						.then(Commands.literal("status").executes(c -> keyAllStatus(c.getSource())))
+						.then(Commands.literal("start")
+								.executes(c -> keyAllStart(c.getSource(), MejtaCrates.config().get(CrateSettings.KEYALL_COUNTDOWN_MINUTES) * 60))
+								.then(Commands.argument("countdownSeconds", IntegerArgumentType.integer(0, 3600))
+										.executes(c -> keyAllStart(c.getSource(), IntegerArgumentType.getInteger(c, "countdownSeconds")))))
+						.then(Commands.literal("cancel").executes(c -> keyAllCancel(c.getSource()))));
+	}
+
+	private static int keyAllStatus(CommandSourceStack source) {
+		KeyAllScheduler scheduler = MejtaCrates.keyAllScheduler();
+		boolean enabled = MejtaCrates.config().get(CrateSettings.KEYALL_ENABLED);
+		String crateId = MejtaCrates.config().get(CrateSettings.KEYALL_CRATE);
+		int amount = MejtaCrates.config().get(CrateSettings.KEYALL_AMOUNT);
+		boolean physical = MejtaCrates.config().get(CrateSettings.KEYALL_PHYSICAL);
+		String summary = amount + "x " + crateId + " (" + (physical ? "physical" : "virtual") + ")";
+		if (scheduler.isManualActive()) {
+			source.sendSystemMessage(Component.literal("Key-all countdown active: " + summary + " in " + scheduler.formatTimeUntilNext() + ".")
+					.withStyle(ChatFormatting.GOLD));
+			return 1;
+		}
+		if (enabled && scheduler.hasScheduledEvent()) {
+			source.sendSystemMessage(Component.literal("Scheduled key-all: " + summary + " in " + scheduler.formatTimeUntilNext()
+					+ " (every " + MejtaCrates.config().get(CrateSettings.KEYALL_INTERVAL_MINUTES) + "m).").withStyle(ChatFormatting.GOLD));
+			return 1;
+		}
+		source.sendSystemMessage(Component.literal("Scheduled key-all is disabled (configured: " + summary + "). Use /crates admin keyall start [seconds] to run one now.")
+				.withStyle(ChatFormatting.GRAY));
+		return 0;
+	}
+
+	private static int keyAllStart(CommandSourceStack source, int countdownSeconds) {
+		String crateId = MejtaCrates.config().get(CrateSettings.KEYALL_CRATE);
+		if (MejtaCrates.service().store().crate(crateId).isEmpty()) {
+			source.sendFailure(Component.literal("Configured key-all crate '" + crateId + "' does not exist."));
+			return 0;
+		}
+		boolean started = MejtaCrates.keyAllScheduler().startManual(countdownSeconds);
+		if (!started) {
+			source.sendFailure(Component.literal("Key-all scheduler is not running."));
+			return 0;
+		}
+		if (countdownSeconds <= 0) {
+			source.sendSuccess(() -> Component.literal("Triggered key-all immediately."), true);
+		} else {
+			source.sendSuccess(() -> Component.literal("Started key-all countdown (" + KeyAllScheduler.formatCountdown(countdownSeconds) + ")."), true);
+		}
+		return 1;
+	}
+
+	private static int keyAllCancel(CommandSourceStack source) {
+		if (MejtaCrates.keyAllScheduler().cancelCountdown()) {
+			source.sendSuccess(() -> Component.literal("Cancelled the active key-all countdown."), true);
+			return 1;
+		}
+		source.sendFailure(Component.literal("No active key-all countdown to cancel."));
+		return 0;
 	}
 
 	private static int create(CommandContext<CommandSourceStack> c, String name) {

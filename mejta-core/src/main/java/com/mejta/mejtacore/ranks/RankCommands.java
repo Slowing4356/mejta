@@ -1,10 +1,14 @@
 package com.mejta.mejtacore.ranks;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -24,10 +28,10 @@ import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.rank.Rank;
 import com.mejta.mejtacore.permissions.PermissionRegistry;
 
-/** {@code /mejtaadmin rank}: list, get, set and clear players' ranks. Works for offline players. */
+/** {@code /mejtaadmin rank}: list, inspect, get, set and clear players' ranks. Works for offline players. */
 public final class RankCommands {
 	private static final SuggestionProvider<CommandSourceStack> RANKS = (ctx, builder) -> {
-		for (Rank rank : Rank.values()) {
+		for (Rank rank : Ranks.get().ranks()) {
 			builder.suggest(rank.id());
 		}
 		return builder.buildFuture();
@@ -40,6 +44,7 @@ public final class RankCommands {
 		return Commands.literal("rank")
 				.requires(MejtaCoreAPI.requires(PermissionRegistry.RANKS_MANAGE))
 				.executes(RankCommands::usage)
+				.then(Commands.literal("ranks").executes(RankCommands::showRanks))
 				.then(Commands.literal("list").executes(RankCommands::list))
 				.then(Commands.literal("get")
 						.then(Commands.argument("player", GameProfileArgument.gameProfile())
@@ -55,26 +60,52 @@ public final class RankCommands {
 
 	private static int usage(CommandContext<CommandSourceStack> ctx) {
 		CommandSourceStack source = ctx.getSource();
-		source.sendSystemMessage(Component.literal("Rank commands (ranks: member, bronze, silver, gold):").withStyle(ChatFormatting.GOLD));
+		String names = Ranks.get().ranks().stream().map(Rank::id).collect(Collectors.joining(", "));
+		source.sendSystemMessage(Component.literal("Rank commands (ranks: " + names + "):").withStyle(ChatFormatting.GOLD));
+		line(source, "/mejtaadmin rank ranks", "configured ranks, weights, inheritance and permissions count");
 		line(source, "/mejtaadmin rank list", "every player with a stored rank");
 		line(source, "/mejtaadmin rank get <player>", "a player's rank and how they got it");
-		line(source, "/mejtaadmin rank set <player> <rank>", "set it; works offline, e.g. from a donation store or crate reward");
-		line(source, "/mejtaadmin rank clear <player>", "back to Member; playtime may give Bronze again");
+		line(source, "/mejtaadmin rank set <player> <rank>", "set it; works offline, e.g. from Discord or a store");
+		line(source, "/mejtaadmin rank clear <player>", "back to default (" + Ranks.get().defaultRank().displayName() + ")");
 		int hours = Ranks.get().playtimeHours();
-		source.sendSystemMessage(Component.literal(hours > 0
-				? " Members earn Bronze after " + hours + " hours of playtime (ranks.playtime_hours)."
-				: " Bronze is not earned by playtime (ranks.playtime_hours = 0).").withStyle(ChatFormatting.GRAY));
+		String ptRank = Ranks.get().playtimeRankId();
+		source.sendSystemMessage(Component.literal(hours > 0 && !ptRank.isEmpty()
+				? " Default players earn '" + ptRank + "' after " + hours + " hours of playtime (ranks.playtime_hours)."
+				: " Automatic playtime rank promotion is off (ranks.playtime_hours = 0).").withStyle(ChatFormatting.GRAY));
 		return 1;
+	}
+
+	private static int showRanks(CommandContext<CommandSourceStack> ctx) {
+		CommandSourceStack source = ctx.getSource();
+		List<Rank> desc = new ArrayList<>(Ranks.get().ranks());
+		Collections.reverse(desc);
+		source.sendSystemMessage(Component.literal("Configured ranks (" + desc.size() + ", highest weight first):").withStyle(ChatFormatting.GOLD));
+		for (Rank rank : desc) {
+			String parent = rank.parent() == null ? "none" : rank.parent();
+			int effPerms = Ranks.get().effectivePermissions(rank).size();
+			source.sendSystemMessage(Component.literal(" [" + rank.weight() + "] ").withStyle(ChatFormatting.DARK_GRAY)
+					.append(Ranks.get().prefix(rank))
+					.append(Component.literal((rank.prefix().isEmpty() ? "" : " ") + rank.id() + " (" + rank.displayName() + ")")
+							.withStyle(ChatFormatting.WHITE))
+					.append(Component.literal("  parent=" + parent + " perms=" + effPerms).withStyle(ChatFormatting.GRAY)));
+		}
+		return desc.size();
 	}
 
 	private static int list(CommandContext<CommandSourceStack> ctx) {
 		CommandSourceStack source = ctx.getSource();
 		Map<UUID, RankRecord> all = Ranks.get().all();
-		long ranked = all.values().stream().filter(r -> r.rank() != Rank.MEMBER).count();
-		source.sendSystemMessage(Component.literal(ranked + " player(s) with a rank:").withStyle(ChatFormatting.GOLD));
-		for (Rank rank : new Rank[] { Rank.GOLD, Rank.SILVER, Rank.BRONZE }) {
+		String defId = Ranks.get().defaultRank().id();
+		List<Rank> desc = new ArrayList<>(Ranks.get().ranks());
+		Collections.reverse(desc);
+		long ranked = all.values().stream().filter(r -> !r.rankId().equals(defId)).count();
+		source.sendSystemMessage(Component.literal(ranked + " player(s) with a non-default rank:").withStyle(ChatFormatting.GOLD));
+		for (Rank rank : desc) {
+			if (rank.id().equals(defId)) {
+				continue;
+			}
 			for (RankRecord record : all.values()) {
-				if (record.rank() == rank) {
+				if (record.rankId().equals(rank.id())) {
 					source.sendSystemMessage(Component.literal(" ").append(Ranks.get().prefix(rank)).append(" ")
 							.append(Component.literal(record.name()).withStyle(ChatFormatting.WHITE))
 							.append(Component.literal("  " + how(record)).withStyle(ChatFormatting.DARK_GRAY)));
@@ -88,9 +119,11 @@ public final class RankCommands {
 		CommandSourceStack source = ctx.getSource();
 		for (NameAndId profile : profiles(ctx)) {
 			Rank rank = Ranks.get().rank(profile.id());
-			String detail = Ranks.get().record(profile.id()).map(RankCommands::how).orElse("nothing stored");
+			String detail = Ranks.get().record(profile.id()).map(RankCommands::how).orElse("default");
 			source.sendSystemMessage(Component.literal(profile.name() + ": ").withStyle(ChatFormatting.GOLD)
-					.append(Component.literal(rank.displayName()).withStyle(ChatFormatting.WHITE))
+					.append(Ranks.get().prefix(rank))
+					.append(Component.literal((rank.prefix().isEmpty() ? "" : " ") + rank.displayName() + " [" + rank.id() + "]")
+							.withStyle(ChatFormatting.WHITE))
 					.append(Component.literal("  (" + detail + ")").withStyle(ChatFormatting.GRAY)));
 		}
 		return 1;
@@ -99,19 +132,22 @@ public final class RankCommands {
 	private static int set(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
 		CommandSourceStack source = ctx.getSource();
 		String typed = StringArgumentType.getString(ctx, "rank");
-		Rank rank = Rank.byId(typed).orElse(null);
+		Rank rank = Ranks.get().findRank(typed).orElse(null);
 		if (rank == null) {
-			source.sendFailure(Component.literal("Unknown rank '" + typed + "'; use member, bronze, silver or gold"));
+			String valid = Ranks.get().ranks().stream().map(Rank::id).collect(Collectors.joining(", "));
+			source.sendFailure(Component.literal("Unknown rank '" + typed + "'; valid ranks: " + valid));
 			return 0;
 		}
+		String defId = Ranks.get().defaultRank().id();
 		int count = 0;
 		for (NameAndId profile : profiles(ctx)) {
 			Ranks.get().set(source.getServer(), MejtaCoreAPI.actor(source), profile.id(), profile.name(), rank, RankRecord.STAFF);
 			ServerPlayer online = source.getServer().getPlayerList().getPlayer(profile.id());
 			if (online != null) {
-				online.sendSystemMessage(rank == Rank.MEMBER
-						? Component.literal("Your rank is now Member.").withStyle(ChatFormatting.GRAY)
-						: Component.literal("Your rank is now ").withStyle(ChatFormatting.GREEN).append(Ranks.get().prefix(rank))
+				online.sendSystemMessage(rank.id().equals(defId)
+						? Component.literal("Your rank is now " + rank.displayName() + ".").withStyle(ChatFormatting.GRAY)
+						: Component.literal("Your rank is now ").withStyle(ChatFormatting.GREEN)
+								.append(rank.prefix().isEmpty() ? Component.literal(rank.displayName()) : Ranks.get().prefix(rank))
 								.append(Component.literal(". Thank you for supporting the server!").withStyle(ChatFormatting.GREEN)));
 			}
 			String name = profile.name();
@@ -128,7 +164,8 @@ public final class RankCommands {
 		for (NameAndId profile : profiles(ctx)) {
 			Ranks.get().clear(source.getServer(), MejtaCoreAPI.actor(source), profile.id(), profile.name());
 			String name = profile.name();
-			source.sendSuccess(() -> Component.literal(name + " is a Member again; nothing is stored for them."), false);
+			source.sendSuccess(() -> Component.literal(name + " is back to " + Ranks.get().defaultRank().displayName()
+					+ "; nothing is stored for them."), false);
 			count++;
 		}
 		return count;
@@ -140,7 +177,12 @@ public final class RankCommands {
 
 	private static String how(RankRecord record) {
 		String when = record.sinceMillis() > 0 ? " since " + new SimpleDateFormat("yyyy-MM-dd").format(new Date(record.sinceMillis())) : "";
-		return (RankRecord.PLAYTIME.equals(record.source()) ? "earned by playtime" : "set by staff") + when;
+		String origin = switch (record.source()) {
+			case RankRecord.PLAYTIME -> "earned by playtime";
+			case RankRecord.DISCORD -> "synced from Discord";
+			default -> "set by " + record.source();
+		};
+		return origin + when;
 	}
 
 	private static void line(CommandSourceStack source, String command, String description) {

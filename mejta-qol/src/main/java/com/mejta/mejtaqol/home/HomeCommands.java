@@ -77,9 +77,10 @@ public final class HomeCommands {
 	}
 
 	public static int maxHomes(ServerPlayer player) {
-		int byRank = QolSettings.forRank(MejtaQoL.config(), QolSettings.HOMES_MAX, player.getUUID());
+		int defaultMax = MejtaQoL.config().get(QolSettings.HOMES_MAX);
+		int byPerm = Math.max(0, MejtaCoreAPI.permissions().getInt(player, "mejtaqol.homes.max", defaultMax));
 		return MejtaCoreAPI.hasPermission(player, QolPermissions.HOMES_EXTRA)
-				? Math.max(byRank, MejtaQoL.config().get(QolSettings.HOMES_MAX_EXTRA)) : byRank;
+				? Math.max(byPerm, MejtaQoL.config().get(QolSettings.HOMES_MAX_EXTRA)) : byPerm;
 	}
 
 	public static int setHome(ServerPlayer player, String rawName) {

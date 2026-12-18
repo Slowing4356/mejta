@@ -9,7 +9,10 @@ import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
 
 import com.mejta.mejtacore.addons.AddonRegistry;
 import com.mejta.mejtacore.api.MejtaAddon;
+import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.config.ConfigHandle;
+import com.mejta.mejtacore.api.permission.PermissionService;
+import com.mejta.mejtacore.chat.ChatManager;
 import com.mejta.mejtacore.commands.ServerCommands;
 import com.mejta.mejtacore.config.ConfigManager;
 import com.mejta.mejtacore.logging.Diagnostics;
@@ -21,10 +24,12 @@ import com.mejta.mejtacore.notify.InGameProvider;
 import com.mejta.mejtacore.notify.NotificationBus;
 import com.mejta.mejtacore.permissions.PermissionRegistry;
 import com.mejta.mejtacore.presence.Presence;
+import com.mejta.mejtacore.queue.PriorityQueue;
 import com.mejta.mejtacore.ranks.RankTeams;
 import com.mejta.mejtacore.ranks.Ranks;
 import com.mejta.mejtacore.status.PlayerStatus;
 import com.mejta.mejtacore.storage.RecordLogs;
+import com.mejta.mejtacore.viewdistance.ViewDistanceController;
 
 /**
  * Common initializer. Loads the core config and collects {@code "mejtacore"} entrypoints.
@@ -59,6 +64,9 @@ public final class MejtaCore implements ModInitializer {
 		PlayerStatus.register(coreConfig);
 		Ranks.register(coreConfig);
 		RankTeams.register(coreConfig);
+		ViewDistanceController.register(coreConfig);
+		ChatManager.register(coreConfig);
+		PriorityQueue.register(coreConfig);
 		NotificationBus.get().registerProvider(new InGameProvider());
 		NotificationBus.get().registerProvider(new FileLogProvider());
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> NotificationBus.get().forget(handler.player.getUUID()));
@@ -95,5 +103,10 @@ public final class MejtaCore implements ModInitializer {
 
 	public static String version() {
 		return version;
+	}
+
+	/** Convenience alias for {@link MejtaCoreAPI#permissions()}. */
+	public static PermissionService permissions() {
+		return MejtaCoreAPI.permissions();
 	}
 }

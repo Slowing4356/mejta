@@ -250,12 +250,68 @@ class TextTest {
 				 "author":{"id":"666666666666","username":"alex","global_name":"Alex G"},
 				 "member":{"nick":"Lexi"},
 				 "mentions":[{"id":"222222222222","username":"bob"}],
-				 "attachments":[{"id":"1"}]}
+				 "attachments":[{"id":"1","filename":"screen.png","url":"https://cdn.discordapp.com/attachments/1/2/screen.png","content_type":"image/png","size":2048}]}
 				""");
 		Inbound in = Inbound.from(d, "111111111111", "999999999999").orElseThrow();
 		assertEquals("666666666666", in.userId());
 		assertEquals("Lexi", in.name());
-		assertEquals("hi @bob :pog: #channel @role [1 attachment]", in.content());
+		assertEquals("hi @bob :pog: #channel @role", in.content());
+		assertEquals(1, in.attachments().size());
+		Inbound.Attachment att = in.attachments().get(0);
+		assertEquals("screen.png", att.filename());
+		assertEquals("https://cdn.discordapp.com/attachments/1/2/screen.png", att.url());
+		assertEquals("image/png", att.contentType());
+		assertEquals(2048L, att.size());
+	}
+
+	@Test
+	void inboundParsesRepliesAndAttachmentOnlyMessages() {
+		JsonObject replyMsg = discordMessage("""
+				{"channel_id":"111111111111","type":19,"content":"agreed!",
+				 "author":{"id":"666666666666","username":"alice"},
+				 "referenced_message":{
+				   "content":"this is a very long original message that should be captured as a snippet",
+				   "author":{"id":"222222222222","username":"bob","global_name":"Bob"}
+				 }}
+				""");
+		Inbound in = Inbound.from(replyMsg, "111111111111", "999999999999").orElseThrow();
+		assertEquals("alice", in.name());
+		assertEquals("agreed!", in.content());
+		assertTrue(in.reply() != null);
+		assertEquals("Bob", in.reply().authorName());
+		assertTrue(in.reply().snippet().startsWith("this is a very long"));
+
+		JsonObject attachmentOnly = discordMessage("""
+				{"channel_id":"111111111111","type":0,"content":"",
+				 "author":{"id":"666666666666","username":"alice"},
+				 "attachments":[{"id":"1","filename":"clip.mp4","url":"https://cdn.discordapp.com/attachments/1/2/clip.mp4","size":1048576}]}
+				""");
+		Inbound attOnly = Inbound.from(attachmentOnly, "111111111111", "999999999999").orElseThrow();
+		assertEquals("", attOnly.content());
+		assertEquals(1, attOnly.attachments().size());
+		assertEquals("clip.mp4", attOnly.attachments().get(0).filename());
+	}
+
+	@Test
+	void eventAndGrimAndInteractionEmbedsAreWellFormed() {
+		java.util.UUID uuid = java.util.UUID.fromString("12345678-1234-1234-1234-123456789abc");
+		JsonObject join = Embeds.eventEmbed("Mejta", "", "Steve joined the server", "", Embeds.COLOR_JOIN, uuid,
+				Instant.parse("2026-01-01T00:00:00Z"));
+		JsonObject joinEmbed = join.getAsJsonArray("embeds").get(0).getAsJsonObject();
+		assertEquals(Embeds.COLOR_JOIN, joinEmbed.get("color").getAsInt());
+		assertEquals("https://mc-heads.net/avatar/" + uuid + "/64",
+				joinEmbed.getAsJsonObject("thumbnail").get("url").getAsString());
+
+		JsonObject grim = Embeds.grimAlert("Mejta", "", uuid, "Steve", "Simulation", 12, 45, 19.8, "offset=0.12",
+				Instant.parse("2026-01-01T00:00:00Z"));
+		JsonObject grimEmbed = grim.getAsJsonArray("embeds").get(0).getAsJsonObject();
+		assertEquals(Embeds.COLOR_CRITICAL, grimEmbed.get("color").getAsInt());
+		assertEquals("GrimAC", grimEmbed.getAsJsonObject("footer").get("text").getAsString());
+		assertEquals(6, grimEmbed.getAsJsonArray("fields").size());
+
+		JsonObject ephemeral = Embeds.interactionMessage("Linked!", true);
+		assertEquals(4, ephemeral.get("type").getAsInt());
+		assertEquals(64, ephemeral.getAsJsonObject("data").get("flags").getAsInt());
 	}
 
 	@Test

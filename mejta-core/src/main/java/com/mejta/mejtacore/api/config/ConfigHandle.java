@@ -1,6 +1,9 @@
 package com.mejta.mejtacore.api.config;
 
 import java.nio.file.Path;
+import java.util.Optional;
+
+import com.google.gson.JsonElement;
 
 /**
  * Access to one loaded configuration file. All methods are thread-safe.
@@ -19,6 +22,24 @@ public interface ConfigHandle {
 	Path file();
 
 	<T> T get(Setting<T> setting);
+
+	/**
+	 * Returns a deep copy of a structured JSON section declared via {@link ConfigSpec.Builder#rawSection}.
+	 *
+	 * @since API version 9
+	 */
+	default Optional<JsonElement> raw(String key) {
+		return Optional.empty();
+	}
+
+	/**
+	 * Replaces a structured JSON section declared via {@link ConfigSpec.Builder#rawSection} and marks the file dirty.
+	 *
+	 * @since API version 9
+	 */
+	default void setRaw(String key, JsonElement value) {
+		throw new UnsupportedOperationException("Raw sections are not supported by this ConfigHandle");
+	}
 
 	/**
 	 * Sets a value.

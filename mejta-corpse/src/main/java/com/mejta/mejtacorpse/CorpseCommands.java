@@ -51,6 +51,9 @@ public final class CorpseCommands {
 				.then(Commands.literal("open")
 						.then(Commands.argument("id", StringArgumentType.word()).suggests(CorpseCommands::suggestIds)
 								.executes(CorpseCommands::open)))
+				.then(Commands.literal("compass")
+						.requires(MejtaCoreAPI.requires(CorpsePermissions.COMPASS))
+						.executes(c -> MejtaCorpse.manager().showCompass(c.getSource().getPlayerOrException())))
 				.then(Commands.literal("list")
 						.requires(MejtaCoreAPI.requires(CorpsePermissions.ADMIN))
 						.then(Commands.argument("player", GameProfileArgument.gameProfile()).executes(CorpseCommands::listOther)))
@@ -76,8 +79,10 @@ public final class CorpseCommands {
 			return 0;
 		}
 		player.sendSystemMessage(Component.literal("Your corpses (" + corpses.size() + "):").withStyle(ChatFormatting.GOLD));
+		boolean clickable = MejtaCorpse.manager().hasClickableCoords(player);
+		boolean tp = MejtaCoreAPI.hasPermission(player, CorpsePermissions.ADMIN);
 		for (CorpseRecord r : corpses) {
-			player.sendSystemMessage(MejtaCorpse.manager().describe(r, false, MejtaCorpse.manager().mayOpenFromAfar(player, r)));
+			player.sendSystemMessage(CorpseManager.describe(r, false, MejtaCorpse.manager().mayOpenFromAfar(player, r), clickable, tp));
 		}
 		return corpses.size();
 	}
@@ -92,8 +97,10 @@ public final class CorpseCommands {
 		CommandSourceStack source = c.getSource();
 		source.sendSystemMessage(Component.literal(owner.name() + "'s corpses (" + corpses.size() + "):").withStyle(ChatFormatting.GOLD));
 		ServerPlayer self = source.getPlayer();
+		boolean clickable = self != null && MejtaCorpse.manager().hasClickableCoords(self);
+		boolean tp = self != null && MejtaCoreAPI.hasPermission(self, CorpsePermissions.ADMIN);
 		for (CorpseRecord r : corpses) {
-			source.sendSystemMessage(MejtaCorpse.manager().describe(r, false, self != null));
+			source.sendSystemMessage(CorpseManager.describe(r, false, self != null, clickable, tp));
 		}
 		return corpses.size();
 	}

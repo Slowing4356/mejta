@@ -35,6 +35,7 @@ import com.mejta.mejtacore.api.config.ConfigHandle;
 import com.mejta.mejtacore.api.config.Setting;
 import com.mejta.mejtacore.api.server.ServerCommandProvider;
 import com.mejta.mejtacore.audit.AuditTrail;
+import com.mejta.mejtacore.chat.JoinMessageCommands;
 import com.mejta.mejtacore.config.ConfigEditing;
 import com.mejta.mejtacore.config.SettingText;
 import com.mejta.mejtacore.core.CoreSettings;
@@ -167,6 +168,7 @@ public final class ServerCommands {
 			root.then(addonRoot);
 		}
 		dispatcher.register(root);
+		JoinMessageCommands.register(dispatcher);
 		registerRootCommands(dispatcher, buildContext);
 	}
 
@@ -261,7 +263,7 @@ public final class ServerCommands {
 			line(source, "/" + ROOT + " config reset <config> <key>", "restore a setting's default");
 		}
 		if (MejtaCoreAPI.hasPermission(source, PermissionRegistry.RANKS_MANAGE)) {
-			line(source, "/" + ROOT + " rank", "see and set players' ranks (member, bronze, silver, gold)");
+			line(source, "/" + ROOT + " rank", "see and set players' ranks (configurable in mejtacore.json)");
 		}
 		synchronized (PROVIDERS) {
 			for (String addonId : PROVIDERS.keySet()) {
@@ -300,7 +302,7 @@ public final class ServerCommands {
 			line(source, "/" + ROOT + " config reset <config> <key>", "restore a setting's default");
 		}
 		if (MejtaCoreAPI.hasPermission(source, PermissionRegistry.RANKS_MANAGE)) {
-			line(source, "/" + ROOT + " rank", "see and set players' ranks (member, bronze, silver, gold)");
+			line(source, "/" + ROOT + " rank", "see and set players' ranks (configurable in mejtacore.json)");
 		}
 		return 1;
 	}

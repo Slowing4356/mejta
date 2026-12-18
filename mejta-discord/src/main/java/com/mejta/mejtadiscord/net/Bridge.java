@@ -36,13 +36,26 @@ public final class Bridge implements AutoCloseable {
 	 * @param token         bot token, empty if the Discord-to-Minecraft relay is not set up
 	 */
 	public record Config(boolean enabled, Map<String, String> webhooks, String chatWebhook, boolean chatToDiscord, boolean chatToMinecraft,
-			String token, String channelId, int maxAttempts, int queueSize) {
+			String token, String channelId, int maxAttempts, int queueSize, boolean slashCommandsEnabled, boolean syncEnabled) {
 		public Config {
 			webhooks = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(webhooks)); // keeps the order for status output
 		}
 
+		/** Convenience constructor with slash commands and role sync off. */
+		public Config(boolean enabled, Map<String, String> webhooks, String chatWebhook, boolean chatToDiscord, boolean chatToMinecraft,
+				String token, String channelId, int maxAttempts, int queueSize) {
+			this(enabled, webhooks, chatWebhook, chatToDiscord, chatToMinecraft, token, channelId, maxAttempts, queueSize, false, false);
+		}
+
 		boolean gatewayWanted() {
-			return enabled && chatToMinecraft && !token.isEmpty() && !channelId.isEmpty();
+			if (!enabled || token.isEmpty()) {
+				return false;
+			}
+			return (chatToMinecraft && !channelId.isEmpty()) || slashCommandsEnabled || syncEnabled;
+		}
+
+		int intents() {
+			return syncEnabled ? GatewayClient.SYNC_INTENTS : GatewayClient.CHAT_INTENTS;
 		}
 
 		/** Never prints the URLs or the token, only whether they are set. */
@@ -52,7 +65,8 @@ public final class Bridge implements AutoCloseable {
 			webhooks.forEach((name, url) -> set.put(name, url.isEmpty() ? "not set" : "set"));
 			return "Config[enabled=" + enabled + ", webhooks=" + set + ", chatWebhook=" + (chatWebhook.isEmpty() ? "not set" : "set")
 					+ ", chatToDiscord=" + chatToDiscord + ", chatToMinecraft=" + chatToMinecraft + ", token=" + (token.isEmpty() ? "not set" : "set")
-					+ ", channelId=" + channelId + ", maxAttempts=" + maxAttempts + ", queueSize=" + queueSize + "]";
+					+ ", channelId=" + channelId + ", maxAttempts=" + maxAttempts + ", queueSize=" + queueSize
+					+ ", slashCommandsEnabled=" + slashCommandsEnabled + ", syncEnabled=" + syncEnabled + "]";
 		}
 	}
 
@@ -67,6 +81,15 @@ public final class Bridge implements AutoCloseable {
 		}
 
 		default void gatewayState(GatewayClient.State state, String detail) {
+		}
+
+		default void gatewayReady(String botUserId, String applicationId) {
+		}
+
+		default void interaction(JsonObject interaction) {
+		}
+
+		default void guildMemberUpdate(JsonObject member) {
 		}
 	}
 
@@ -150,7 +173,8 @@ public final class Bridge implements AutoCloseable {
 			}
 		});
 
-		boolean gatewayChanged = config == null || config.gatewayWanted() != next.gatewayWanted() || !config.token().equals(next.token());
+		boolean gatewayChanged = config == null || config.gatewayWanted() != next.gatewayWanted()
+				|| !config.token().equals(next.token()) || config.intents() != next.intents();
 		channelId = next.channelId();
 		config = next;
 		GatewayClient old = null;
@@ -158,7 +182,7 @@ public final class Bridge implements AutoCloseable {
 			old = gateway;
 			gateway = null;
 			if (next.gatewayWanted()) {
-				startGateway(next.token());
+				startGateway(next.token(), next.intents());
 			}
 		}
 		return old;
@@ -178,10 +202,10 @@ public final class Bridge implements AutoCloseable {
 		}
 	}
 
-	private void startGateway(String token) {
+	private void startGateway(String token, int intents) {
 		// A replaced client is closed outside the lock, so until then its callbacks are ignored here.
 		GatewayClient[] self = new GatewayClient[1];
-		GatewayClient client = new GatewayClient(gatewayUrl, token, GatewayClient.CHAT_INTENTS, http, redactor, log, new GatewayClient.Handler() {
+		GatewayClient client = new GatewayClient(gatewayUrl, token, intents, http, redactor, log, new GatewayClient.Handler() {
 			@Override
 			public void onMessage(JsonObject message) {
 				GatewayClient g = gateway;
@@ -194,6 +218,27 @@ public final class Bridge implements AutoCloseable {
 			public void onState(GatewayClient.State state, String detail) {
 				if (gateway == self[0]) {
 					events.gatewayState(state, detail);
+				}
+			}
+
+			@Override
+			public void onReady(String botUserId, String applicationId) {
+				if (gateway == self[0]) {
+					events.gatewayReady(botUserId, applicationId);
+				}
+			}
+
+			@Override
+			public void onInteraction(JsonObject interaction) {
+				if (gateway == self[0]) {
+					events.interaction(interaction);
+				}
+			}
+
+			@Override
+			public void onGuildMemberUpdate(JsonObject member) {
+				if (gateway == self[0]) {
+					events.guildMemberUpdate(member);
 				}
 			}
 		}, backoffMs);
@@ -210,7 +255,7 @@ public final class Bridge implements AutoCloseable {
 				return false;
 			}
 			old = gateway;
-			startGateway(config.token());
+			startGateway(config.token(), config.intents());
 		}
 		if (old != null) {
 			old.close(); // its callbacks no longer reach anyone: gateway already points at the new client
@@ -277,6 +322,10 @@ public final class Bridge implements AutoCloseable {
 
 	public synchronized Optional<GatewayClient.State> gatewayState() {
 		return Optional.ofNullable(gateway).map(GatewayClient::state);
+	}
+
+	public synchronized Optional<String> applicationId() {
+		return Optional.ofNullable(gateway).map(GatewayClient::applicationId).filter(id -> !id.isEmpty());
 	}
 
 	/** Human-readable status for {@code /mejtaadmin mejtadiscord status}. Contains no secrets. */

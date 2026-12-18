@@ -1,15 +1,18 @@
 package com.mejta.mejtadiscord.text;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 /**
- * Builds Discord webhook payloads with one embed, within Discord's limits (title 256, description
- * 4096, 25 fields with names of 256 and values of 1024, footer 2048, 6000 characters in total).
- * Text from players (names, reasons) is markdown-escaped and cannot mention anyone.
+ * Builds Discord webhook and interaction payloads with embeds, within Discord's limits (title 256,
+ * description 4096, 25 fields with names of 256 and values of 1024, footer 2048, 6000 characters in
+ * total). Text from players (names, reasons) is markdown-escaped and cannot mention anyone.
  */
 public final class Embeds {
 	public static final int TITLE = 256;
@@ -21,13 +24,27 @@ public final class Embeds {
 	public static final int TOTAL = 6000;
 	public static final int USERNAME = 80;
 
+	public static final int COLOR_JOIN = 0x2ECC71;
+	public static final int COLOR_LEAVE = 0xE74C3C;
+	public static final int COLOR_DEATH = 0x992D22;
+	public static final int COLOR_ADVANCEMENT = 0xF1C40F;
+	public static final int COLOR_INFO = 0x3498DB;
+	public static final int COLOR_WARNING = 0xE67E22;
+	public static final int COLOR_CRITICAL = 0xE74C3C;
+	public static final int COLOR_NEUTRAL = 0x95A5A6;
+
 	/** Colours by severity name: INFO blue, WARNING orange, CRITICAL red. */
 	public static int color(String severity) {
 		return switch (severity) {
-			case "CRITICAL" -> 0xE74C3C;
-			case "WARNING" -> 0xE67E22;
-			default -> 0x3498DB;
+			case "CRITICAL" -> COLOR_CRITICAL;
+			case "WARNING" -> COLOR_WARNING;
+			default -> COLOR_INFO;
 		};
+	}
+
+	/** Player avatar URL on mc-heads.net. */
+	public static String playerHeadUrl(UUID uuid, int size) {
+		return uuid == null ? "" : "https://mc-heads.net/avatar/" + uuid + "/" + size;
 	}
 
 	private Embeds() {
@@ -39,21 +56,57 @@ public final class Embeds {
 	 */
 	public static JsonObject payload(String username, String avatarUrl, String title, String description, String severity,
 			Map<String, String> fields, String footer, Instant timestamp) {
+		return embedPayload(username, avatarUrl, buildEmbed(title, description, color(severity), fields, "", footer, timestamp));
+	}
+
+	/** Color-coded event embed (join, leave, death, advancement) with player head thumbnail. */
+	public static JsonObject eventEmbed(String username, String avatarUrl, String title, String description, int color,
+			UUID playerUuid, Instant timestamp) {
+		JsonObject embed = buildEmbed(title, description, color, Map.of(), playerHeadUrl(playerUuid, 64), "", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Crisp GrimAC anti-cheat violation embed with player head thumbnail, VL, ping, TPS, and verbose details. */
+	public static JsonObject grimAlert(String username, String avatarUrl, UUID playerUuid, String playerName, String checkName,
+			double vl, int pingMs, double tps, String verbose, Instant timestamp) {
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("Player", playerName == null ? "Unknown" : playerName);
+		fields.put("Check", checkName == null ? "Unknown" : checkName);
+		fields.put("Violations", formatVl(vl));
+		fields.put("Ping", Math.max(0, pingMs) + " ms");
+		fields.put("TPS", String.format(Locale.ROOT, "%.1f", Math.clamp(tps, 0.0, 20.0)));
+		if (verbose != null && !verbose.isBlank()) {
+			fields.put("Details", verbose);
+		}
+		int color = vl >= 10.0 ? COLOR_CRITICAL : COLOR_WARNING;
+		String title = "GrimAC: " + (playerName == null ? "Unknown" : playerName) + " flagged " + (checkName == null ? "Check" : checkName);
+		JsonObject embed = buildEmbed(title, "", color, fields, playerHeadUrl(playerUuid, 64), "GrimAC", timestamp);
+		return embedPayload(username, avatarUrl, embed);
+	}
+
+	/** Builds a single Discord embed object respecting all Discord length limits. */
+	public static JsonObject buildEmbed(String title, String description, int color, Map<String, String> fields,
+			String thumbnailUrl, String footer, Instant timestamp) {
 		JsonObject embed = new JsonObject();
 		int budget = TOTAL;
-		String t = Sanitizer.plainForDiscord(title, TITLE);
+		String t = Sanitizer.plainForDiscord(title == null ? "" : title, TITLE);
 		budget -= t.length();
 		if (!t.isEmpty()) {
 			embed.addProperty("title", t);
 		}
-		String f = Sanitizer.plainForDiscord(footer, Math.min(FOOTER, 200));
+		String f = Sanitizer.plainForDiscord(footer == null ? "" : footer, Math.min(FOOTER, 200));
 		budget -= f.length();
-		String d = Sanitizer.forDiscord(description, Math.min(DESCRIPTION, Math.max(0, budget - 1000)));
+		String d = Sanitizer.forDiscord(description == null ? "" : description, Math.min(DESCRIPTION, Math.max(0, budget - 1000)));
 		budget -= d.length();
 		if (!d.isEmpty()) {
 			embed.addProperty("description", d);
 		}
-		embed.addProperty("color", color(severity));
+		embed.addProperty("color", color);
+		if (thumbnailUrl != null && !thumbnailUrl.isEmpty()) {
+			JsonObject thumb = new JsonObject();
+			thumb.addProperty("url", thumbnailUrl);
+			embed.add("thumbnail", thumb);
+		}
 		JsonArray list = new JsonArray();
 		for (Map.Entry<String, String> e : fields.entrySet()) {
 			if (list.size() >= FIELDS) {
@@ -82,7 +135,14 @@ public final class Embeds {
 			foot.addProperty("text", f);
 			embed.add("footer", foot);
 		}
-		embed.addProperty("timestamp", timestamp.toString());
+		if (timestamp != null) {
+			embed.addProperty("timestamp", timestamp.toString());
+		}
+		return embed;
+	}
+
+	/** Wraps a single embed into a webhook payload with identity. */
+	public static JsonObject embedPayload(String username, String avatarUrl, JsonObject embed) {
 		JsonObject payload = new JsonObject();
 		putIdentity(payload, username, avatarUrl);
 		JsonArray embeds = new JsonArray();
@@ -91,12 +151,53 @@ public final class Embeds {
 		return payload;
 	}
 
+	/** Discord interaction response (type 4: CHANNEL_MESSAGE_WITH_SOURCE) containing one embed. */
+	public static JsonObject interactionEmbed(JsonObject embed, boolean ephemeral) {
+		JsonObject data = new JsonObject();
+		JsonArray embeds = new JsonArray();
+		embeds.add(embed);
+		data.add("embeds", embeds);
+		JsonObject mentions = new JsonObject();
+		mentions.add("parse", new JsonArray());
+		data.add("allowed_mentions", mentions);
+		if (ephemeral) {
+			data.addProperty("flags", 64);
+		}
+		JsonObject response = new JsonObject();
+		response.addProperty("type", 4);
+		response.add("data", data);
+		return response;
+	}
+
+	/** Discord interaction response (type 4: CHANNEL_MESSAGE_WITH_SOURCE) containing plain text. */
+	public static JsonObject interactionMessage(String content, boolean ephemeral) {
+		JsonObject data = new JsonObject();
+		data.addProperty("content", Sanitizer.plainForDiscord(content == null ? "" : content, 2000));
+		JsonObject mentions = new JsonObject();
+		mentions.add("parse", new JsonArray());
+		data.add("allowed_mentions", mentions);
+		if (ephemeral) {
+			data.addProperty("flags", 64);
+		}
+		JsonObject response = new JsonObject();
+		response.addProperty("type", 4);
+		response.add("data", data);
+		return response;
+	}
+
 	/** A plain message (chat relay): markdown escaped, mentions neutralised, at most 2000 characters. */
 	public static JsonObject text(String username, String avatarUrl, String content) {
 		JsonObject payload = new JsonObject();
 		putIdentity(payload, username, avatarUrl);
 		payload.addProperty("content", content);
 		return payload;
+	}
+
+	private static String formatVl(double vl) {
+		if (vl == Math.rint(vl)) {
+			return Long.toString((long) vl);
+		}
+		return String.format(Locale.ROOT, "%.1f", vl);
 	}
 
 	private static void putIdentity(JsonObject payload, String username, String avatarUrl) {

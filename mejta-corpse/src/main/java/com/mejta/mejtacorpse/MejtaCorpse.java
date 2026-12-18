@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import org.slf4j.Logger;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -14,6 +15,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -84,7 +86,10 @@ public final class MejtaCorpse implements MejtaAddon {
 		ServerPlayerEvents.JOIN.register(player -> manager.onJoin(player));
 		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> manager.onEntityLoad(entity));
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> manager.onEntityUnload(entity));
-		UseEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
+		// Register before DEFAULT_PHASE so pickup mods like CarryOn cannot intercept corpse interactions.
+		Identifier earlyUse = Identifier.fromNamespaceAndPath(ID, "carryon_guard");
+		UseEntityCallback.EVENT.addPhaseOrdering(earlyUse, Event.DEFAULT_PHASE);
+		UseEntityCallback.EVENT.register(earlyUse, (player, level, hand, entity, hit) ->
 				player instanceof ServerPlayer sp ? manager.onUse(sp, entity, hand) : InteractionResult.PASS);
 		// Corpses cannot be hit.
 		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) ->

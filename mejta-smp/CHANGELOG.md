@@ -1,5 +1,15 @@
 # MejtaSMP changelog
 
+## 2.0.0
+
+Requires MejtaCore 2.0.0 or newer, below 3.0.0 (API version 9).
+
+- **Per-rank Xaero's Minimap & World Map controller:** sends Xaero's silent control codes per player on join, dimension change, respawn, live rank change, and config reload, controlled by `xaero.enabled`, `xaero.default_fairplay`, and six `mejtasmp.xaero.*` permission nodes, plus `/mejtaadmin mejtasmp xaero [player|sync]`.
+- **XP & drop clumping polish:**
+  - `xp.respect_other_clump_mods` (default `true`) detects `clumps`, `xpclumps`, `clumped`, and `getittogetherdrops` at startup and yields to them automatically;
+  - `xp.max_orb_value` (default `2500`, range `1–32767`) caps merged XP orbs so massive farms do not lag clients;
+  - stricter `drops.max_pile` enforcement during pile merges.
+
 ## 1.1.0
 
 Requires MejtaCore 1.9.0 or newer, below 2.0.0 (API version 7).
