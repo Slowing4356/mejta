@@ -49,9 +49,28 @@ public final class EconomySettings {
 	public static final Setting<Boolean> LOG_TRANSACTIONS = Setting.bool("log.transactions", true)
 			.describedAs("Keep every balance change in mejta-data/mejtaeconomy/transactions.jsonl, for /eco history");
 
+	public static final Setting<Boolean> MAIL_ENABLED = Setting.bool("mail.enabled", true)
+			.describedAs("Allow players to send offline messages with /mail");
+	public static final Setting<Integer> MAIL_MAX_MESSAGES = Setting.integer("mail.max_messages", 100, 1, 1000)
+			.describedAs("Most messages one player's mailbox can hold");
+	public static final Setting<Integer> MAIL_MAX_LENGTH = Setting.integer("mail.max_length", 256, 16, 2000)
+			.describedAs("Longest /mail message, in characters");
+
+	public static final Setting<Boolean> TRADE_ENABLED = Setting.bool("trade.enabled", true)
+			.describedAs("Allow player-to-player item trading with /trade");
+	public static final Setting<Integer> TRADE_REQUEST_SECONDS = Setting.integer("trade.request_timeout_seconds", 60, 5, 600)
+			.describedAs("Seconds before an unanswered /trade request expires");
+	public static final Setting<Integer> TRADE_SESSION_MINUTES = Setting.integer("trade.session_timeout_minutes", 10, 1, 120)
+			.describedAs("Minutes an open trade window expires after inactivity");
+
+	public static final Setting<Boolean> IGNORE_ENABLED = Setting.bool("ignore.enabled", true)
+			.describedAs("Allow players to ignore others with /ignore (hides their chat and mail)");
+
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(SYMBOL, SYMBOL_POSITION, SINGULAR, PLURAL, SHOW_NAME, DECIMALS, STARTING_BALANCE, MAX_BALANCE,
-					PAY_ENABLED, PAY_MIN, PAY_OFFLINE, BALTOP_PAGE, AWAY_SUMMARY, LOG_TRANSACTIONS)
+					PAY_ENABLED, PAY_MIN, PAY_OFFLINE, BALTOP_PAGE, AWAY_SUMMARY, LOG_TRANSACTIONS,
+					MAIL_ENABLED, MAIL_MAX_MESSAGES, MAIL_MAX_LENGTH, TRADE_ENABLED, TRADE_REQUEST_SECONDS,
+					TRADE_SESSION_MINUTES, IGNORE_ENABLED)
 			.build();
 
 	private EconomySettings() {

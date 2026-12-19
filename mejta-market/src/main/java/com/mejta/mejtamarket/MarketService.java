@@ -1299,7 +1299,7 @@ public final class MarketService {
 		return rec;
 	}
 
-	/** Recent player trades of an item, for {@code /ah price}. */
+	/** Recent player trades of an item, for {@code /ah markprice}. */
 	public List<PriceBook.Trade> history(String itemId, int limit) {
 		return new ArrayList<>(prices.recent(itemId, System.currentTimeMillis(), config.get(MarketSettings.PRICE_HISTORY_DAYS), limit));
 	}

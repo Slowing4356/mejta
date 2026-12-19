@@ -26,6 +26,7 @@ public final class MejtaEconomy implements MejtaAddon {
 	private static volatile ConfigHandle config;
 	private static volatile Logger log;
 	private static volatile EcoProvider provider;
+	private static volatile SocialService social;
 
 	@Override
 	public void registerAddons(AddonRegistrar registrar) {
@@ -43,7 +44,11 @@ public final class MejtaEconomy implements MejtaAddon {
 					provider = new EcoProvider(config, MejtaCoreAPI.dataStore(ID),
 							MejtaCoreAPI.recordLog(ID, "transactions", new RecordLogOptions(8L * 1024 * 1024, 10, 0)), log);
 					MejtaCoreAPI.economy().registerProvider(ID, provider);
+					social = new SocialService(config, MejtaCoreAPI.dataStore(ID));
+					MejtaCoreAPI.chat().addChatRecipientFilter((sender, recipient) -> sender.getUUID().equals(recipient.getUUID())
+							|| !social.isIgnoring(recipient.getUUID(), sender.getUUID()));
 					EconomyCommands.register();
+					SocialCommands.register(social);
 					registerEvents();
 					log.info("MejtaEconomy initialized");
 				})
@@ -51,10 +56,21 @@ public final class MejtaEconomy implements MejtaAddon {
 	}
 
 	private static void registerEvents() {
-		ServerLifecycleEvents.SERVER_STARTING.register(server -> provider.serverStarting(server));
+		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+			provider.serverStarting(server);
+			social.serverStarted(server);
+		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> provider.serverStopping());
-		ServerLifecycleEvents.SERVER_STOPPED.register(server -> provider.serverStopped());
-		ServerTickEvents.END_SERVER_TICK.register(server -> provider.tick());
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			provider.serverStopped();
+			social.serverStopped();
+		});
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			provider.tick();
+			if (server.getTickCount() % 20 == 0) {
+				social.tick();
+			}
+		});
 		ServerPlayerEvents.JOIN.register(player -> {
 			long away = provider.joined(player);
 			if (away > 0 && config.get(EconomySettings.AWAY_SUMMARY)) {
@@ -63,6 +79,7 @@ public final class MejtaEconomy implements MejtaAddon {
 						.append(Component.literal(". Balance: ").withStyle(ChatFormatting.GRAY))
 						.append(Component.literal(provider.format(provider.balance(player.getUUID()))).withStyle(ChatFormatting.GOLD)));
 			}
+			social.notifyMailOnJoin(player);
 		});
 	}
 
@@ -76,5 +93,9 @@ public final class MejtaEconomy implements MejtaAddon {
 
 	public static EcoProvider provider() {
 		return provider;
+	}
+
+	public static SocialService social() {
+		return social;
 	}
 }

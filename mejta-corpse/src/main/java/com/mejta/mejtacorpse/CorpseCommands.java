@@ -54,6 +54,8 @@ public final class CorpseCommands {
 				.then(Commands.literal("compass")
 						.requires(MejtaCoreAPI.requires(CorpsePermissions.COMPASS))
 						.executes(c -> MejtaCorpse.manager().showCompass(c.getSource().getPlayerOrException())))
+				.then(shareNode("share"))
+				.then(shareNode("waypoint"))
 				.then(Commands.literal("list")
 						.requires(MejtaCoreAPI.requires(CorpsePermissions.ADMIN))
 						.then(Commands.argument("player", GameProfileArgument.gameProfile()).executes(CorpseCommands::listOther)))
@@ -66,10 +68,32 @@ public final class CorpseCommands {
 						.then(Commands.argument("player", GameProfileArgument.gameProfile()).executes(CorpseCommands::listBackups)))
 				.then(Commands.literal("restore")
 						.requires(MejtaCoreAPI.requires(CorpsePermissions.RESTORE))
-						.then(Commands.argument("player", EntityArgument.player())
+						.then(Commands.argument("player", GameProfileArgument.gameProfile())
 								.then(Commands.argument("id", StringArgumentType.word()).suggests(CorpseCommands::suggestBackups)
 										.executes(c -> restore(c, false))
 										.then(Commands.literal("confirm").executes(c -> restore(c, true)))))));
+	}
+
+	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> shareNode(String literal) {
+		return Commands.literal(literal)
+				.requires(MejtaCoreAPI.requires(CorpsePermissions.USE))
+				.then(Commands.argument("id", StringArgumentType.word()).suggests(CorpseCommands::suggestIds)
+						.executes(c -> share(c, null))
+						.then(Commands.argument("player", EntityArgument.player()).executes(c -> share(c, EntityArgument.getPlayer(c, "player")))));
+	}
+
+	private static int share(CommandContext<CommandSourceStack> c, ServerPlayer target) throws CommandSyntaxException {
+		ServerPlayer sender = c.getSource().getPlayerOrException();
+		Optional<CorpseRecord> r = find(c.getSource(), StringArgumentType.getString(c, "id"));
+		if (r.isEmpty()) {
+			return 0;
+		}
+		boolean ownerOrAdmin = r.get().owner().equals(sender.getUUID()) || MejtaCoreAPI.hasPermission(sender, CorpsePermissions.ADMIN);
+		if (!ownerOrAdmin) {
+			c.getSource().sendFailure(Component.literal("You can only share your own corpse's waypoint."));
+			return 0;
+		}
+		return MejtaCorpse.manager().shareWaypoint(sender, r.get(), target) > 0 ? 1 : 0;
 	}
 
 	private static int listOwn(ServerPlayer player) {
@@ -126,9 +150,14 @@ public final class CorpseCommands {
 	}
 
 	private static int restore(CommandContext<CommandSourceStack> c, boolean confirm) throws CommandSyntaxException {
-		ServerPlayer owner = EntityArgument.getPlayer(c, "player");
+		Collection<NameAndId> profiles = GameProfileArgument.getGameProfiles(c, "player");
+		if (profiles.size() != 1) {
+			throw ONE_PLAYER.create();
+		}
+		NameAndId owner = profiles.iterator().next();
 		String id = StringArgumentType.getString(c, "id").toLowerCase(Locale.ROOT);
-		return MejtaCorpse.manager().backups().restore(c.getSource(), owner, id, confirm) == CorpseBackups.Outcome.RESTORED ? 1 : 0;
+		CorpseBackups.Outcome outcome = MejtaCorpse.manager().backups().restore(c.getSource(), owner.id(), owner.name(), id, confirm);
+		return outcome == CorpseBackups.Outcome.RESTORED || outcome == CorpseBackups.Outcome.QUEUED ? 1 : 0;
 	}
 
 	private static Optional<CorpseRecord> find(CommandSourceStack source, String id) {
@@ -182,10 +211,12 @@ public final class CorpseCommands {
 		CorpseManager manager = MejtaCorpse.managerOrNull();
 		if (manager != null) {
 			try {
-				ServerPlayer owner = EntityArgument.getPlayer(c, "player");
-				for (DeathBackup backup : manager.backups().store().ofOwner(owner.getUUID())) {
-					if (backup.restored().isEmpty() && backup.id().startsWith(b.getRemaining().toLowerCase(Locale.ROOT))) {
-						b.suggest(backup.id());
+				Collection<NameAndId> profiles = GameProfileArgument.getGameProfiles(c, "player");
+				for (NameAndId owner : profiles) {
+					for (DeathBackup backup : manager.backups().store().ofOwner(owner.id())) {
+						if (backup.restored().isEmpty() && backup.id().startsWith(b.getRemaining().toLowerCase(Locale.ROOT))) {
+							b.suggest(backup.id());
+						}
 					}
 				}
 			} catch (CommandSyntaxException | RuntimeException ignored) {

@@ -165,6 +165,10 @@ public final class QuestService {
 	private final Map<UUID, Map<String, Integer>> statSnapshots = new ConcurrentHashMap<>();
 	/** Per-player baseline snapshots of Stats.FISH_CAUGHT for FISH_CAUGHT delta tracking. */
 	private final Map<UUID, Integer> fishSnapshots = new ConcurrentHashMap<>();
+	/** Per-player baseline snapshots for breeding, villager trading and enchanting stats. */
+	private final Map<UUID, Map<String, Integer>> counterSnapshots = new ConcurrentHashMap<>();
+	/** Per-player baseline snapshot (in cm) for travel distance deltas. */
+	private final Map<UUID, Integer> travelSnapshots = new ConcurrentHashMap<>();
 
 	public QuestService(QuestStore store, ConfigHandle config, Logger log) {
 		this(store, config, log, Clock.systemUTC(),
@@ -384,7 +388,13 @@ public final class QuestService {
 		}
 		int coins = coinBonusForDifficulty(quest.difficulty());
 		if (isEconomyAvailable() && coins > 0) {
-			return base + " + " + coins + " Coins";
+			base = base + " + " + coins + " Coins";
+		}
+		if (quest.hasFinaleReward()) {
+			String finale = quest.hasFinaleRewardCrate()
+					? quest.finaleRewardAmount() + "x " + prettyName(quest.finaleRewardCrate()) + " Key"
+					: quest.finaleRewardLabel();
+			base = base + " + Finale: " + finale;
 		}
 		return base;
 	}
@@ -551,10 +561,22 @@ public final class QuestService {
 		return List.copyOf(all);
 	}
 
+	public List<QuestDefinition> activeChainFor(UUID playerId) {
+		PlayerQuestData data = store.peek(playerId, currentDailyPeriod(), currentWeeklyPeriod());
+		List<QuestDefinition> out = new ArrayList<>();
+		for (QuestDefinition q : pool) {
+			if (q.cycle() == QuestCycle.CHAIN && (!q.hasRequires() || data.chainClaimed(q.requires()))) {
+				out.add(q);
+			}
+		}
+		return List.copyOf(out);
+	}
+
 	public List<QuestDefinition> activeQuestsFor(UUID playerId) {
 		List<QuestDefinition> all = new ArrayList<>();
 		all.addAll(activeDailyFor(playerId));
 		all.addAll(activeWeeklyFor(playerId));
+		all.addAll(activeChainFor(playerId));
 		return List.copyOf(all);
 	}
 
@@ -595,7 +617,8 @@ public final class QuestService {
 			return;
 		}
 		recordCountable(player, QuestType.MINING, blockId, 1);
-		communityGoal.recordProgress(QuestType.MINING, blockId, 1, player.level().getServer());
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.MINING, blockId, 1,
+				player.level().getServer());
 	}
 
 	public void onMobKilled(ServerPlayer player, String entityId) {
@@ -603,7 +626,76 @@ public final class QuestService {
 			return;
 		}
 		recordCountable(player, QuestType.MOB_KILL, entityId, 1);
-		communityGoal.recordProgress(QuestType.MOB_KILL, entityId, 1, player.level().getServer());
+		recordCountable(player, QuestType.BOSS_KILL, entityId, 1);
+		MinecraftServer server = player.level().getServer();
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.MOB_KILL, entityId, 1, server);
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.BOSS_KILL, entityId, 1, server);
+	}
+
+	public void onBlockPlaced(ServerPlayer player, String blockId) {
+		if (!isEnabled() || !MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
+			return;
+		}
+		recordCountable(player, QuestType.BLOCK_PLACE, blockId, 1);
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.BLOCK_PLACE, blockId, 1,
+				player.level().getServer());
+	}
+
+	public void onSmelted(ServerPlayer player, String itemId, int count) {
+		if (!isEnabled() || count <= 0 || !MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
+			return;
+		}
+		recordCountable(player, QuestType.SMELTING, itemId, count);
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.SMELTING, itemId, count,
+				player.level().getServer());
+	}
+
+	public void onBrewed(ServerPlayer player, String itemId, int count) {
+		if (!isEnabled() || count <= 0 || !MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
+			return;
+		}
+		recordCountable(player, QuestType.ENCHANT_BREW, itemId, count);
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.ENCHANT_BREW, itemId, count,
+				player.level().getServer());
+	}
+
+	public void onTamed(ServerPlayer player, String entityId) {
+		if (!isEnabled() || !MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
+			return;
+		}
+		recordCountable(player, QuestType.BREED_TAME, entityId, 1);
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.BREED_TAME, entityId, 1,
+				player.level().getServer());
+	}
+
+	public void onCrateOpened(UUID playerId, String playerName, String crateId, MinecraftServer server) {
+		if (!isEnabled() || playerId == null) {
+			return;
+		}
+		List<QuestDefinition> completed = recordCountableProgress(playerId, playerName, QuestType.CRATE_OPEN,
+				crateId == null ? "any" : crateId, 1);
+		notifyCompletedIfOnline(playerId, server, completed);
+		communityGoal.recordProgress(playerId, playerName, QuestType.CRATE_OPEN, crateId == null ? "any" : crateId, 1, server);
+	}
+
+	public void onMarketSale(UUID playerId, String playerName, String itemId, MinecraftServer server) {
+		if (!isEnabled() || playerId == null) {
+			return;
+		}
+		List<QuestDefinition> completed = recordCountableProgress(playerId, playerName, QuestType.MARKET_SALE,
+				itemId == null ? "any" : itemId, 1);
+		notifyCompletedIfOnline(playerId, server, completed);
+		communityGoal.recordProgress(playerId, playerName, QuestType.MARKET_SALE, itemId == null ? "any" : itemId, 1, server);
+	}
+
+	private void notifyCompletedIfOnline(UUID playerId, MinecraftServer server, List<QuestDefinition> completed) {
+		if (completed.isEmpty() || server == null) {
+			return;
+		}
+		ServerPlayer online = server.getPlayerList().getPlayer(playerId);
+		if (online != null) {
+			notifyCompleted(online, completed);
+		}
 	}
 
 	public void onBiomeVisited(ServerPlayer player, String biomeId) {
@@ -611,7 +703,7 @@ public final class QuestService {
 			return;
 		}
 		recordBiome(player.getUUID(), player.getGameProfile().name(), biomeId, player);
-		communityGoal.recordBiomeVisit(player.getUUID(), biomeId, player.level().getServer());
+		communityGoal.recordBiomeVisit(player.getUUID(), player.getGameProfile().name(), biomeId, player.level().getServer());
 	}
 
 	/** Pure progress helper for countable events (mining, cooking/crafting, mob hunting, fishing); testable without a live player. */
@@ -703,8 +795,11 @@ public final class QuestService {
 
 	/** Initializes stat snapshot baseline for a player who just joined so prior lifetime stats don't auto-complete quests. */
 	public void onPlayerJoin(ServerPlayer player) {
-		statSnapshots.put(player.getUUID(), captureCookCraftStats(player));
-		fishSnapshots.put(player.getUUID(), captureFishCaughtStat(player));
+		UUID id = player.getUUID();
+		statSnapshots.put(id, captureCookCraftStats(player));
+		fishSnapshots.put(id, captureFishCaughtStat(player));
+		counterSnapshots.put(id, captureCounterStats(player));
+		travelSnapshots.put(id, captureTravelCm(player));
 		if (isEnabled() && MejtaCoreAPI.hasPermission(player, QuestPermissions.USE)) {
 			long ready = countClaimable(player);
 			if (ready > 0) {
@@ -712,26 +807,31 @@ public final class QuestService {
 						.append(Component.literal("You have " + ready + " completed quest reward" + (ready == 1 ? "" : "s")
 								+ " ready to claim! Run /quests.").withStyle(ChatFormatting.GREEN)));
 			}
+			communityGoal.sendStatus(player);
 		}
 	}
 
 	public void onPlayerDisconnect(UUID playerId) {
 		statSnapshots.remove(playerId);
 		fishSnapshots.remove(playerId);
+		counterSnapshots.remove(playerId);
+		travelSnapshots.remove(playerId);
 	}
 
 	public void clearSnapshots() {
 		statSnapshots.clear();
 		fishSnapshots.clear();
+		counterSnapshots.clear();
+		travelSnapshots.clear();
 	}
 
-	/** Samples every online player's current biome, CRAFT_OR_COOK, and FISH_CAUGHT stat deltas (called every 40 ticks). */
+	/** Samples every online player's current biome, CRAFT_OR_COOK, FISH_CAUGHT and new stat deltas (called every 40 ticks). */
 	public void sampleOnlinePlayers(MinecraftServer server) {
 		if (!isEnabled() || server == null) {
 			return;
 		}
 		CommunityGoalService.GoalState goal = communityGoal.isEnabled() ? communityGoal.currentGoal() : null;
-		boolean goalActive = goal != null && !goal.completed();
+		boolean goalActive = goal != null && goal.phase() == CommunityGoalService.Phase.ACTIVE;
 		boolean goalBiome = goalActive && goal.type() == QuestType.BIOME_EXPLORE;
 		boolean goalCook = goalActive && goal.type() == QuestType.CRAFT_OR_COOK;
 		boolean goalFish = goalActive && goal.type() == QuestType.FISH_CAUGHT;
@@ -744,6 +844,12 @@ public final class QuestService {
 			boolean hasBiomeQuests = goalBiome || active.stream().anyMatch(q -> q.type() == QuestType.BIOME_EXPLORE);
 			boolean hasCookQuests = goalCook || active.stream().anyMatch(q -> q.type() == QuestType.CRAFT_OR_COOK);
 			boolean hasFishQuests = goalFish || active.stream().anyMatch(q -> q.type() == QuestType.FISH_CAUGHT);
+			boolean hasCounterQuests = (goalActive && (goal.type() == QuestType.BREED_TAME || goal.type() == QuestType.VILLAGER_TRADE
+					|| goal.type() == QuestType.ENCHANT_BREW))
+					|| active.stream().anyMatch(q -> q.type() == QuestType.BREED_TAME || q.type() == QuestType.VILLAGER_TRADE
+							|| q.type() == QuestType.ENCHANT_BREW);
+			boolean hasTravelQuests = (goalActive && goal.type() == QuestType.TRAVEL_DISTANCE)
+					|| active.stream().anyMatch(q -> q.type() == QuestType.TRAVEL_DISTANCE);
 			if (hasBiomeQuests) {
 				player.level().getBiome(player.blockPosition()).unwrapKey()
 						.map(k -> k.identifier().toString())
@@ -755,7 +861,77 @@ public final class QuestService {
 			if (hasFishQuests) {
 				pollFishDeltas(player, server);
 			}
+			if (hasCounterQuests) {
+				pollCounterDeltas(player, server);
+			}
+			if (hasTravelQuests) {
+				pollTravelDeltas(player, server);
+			}
 		}
+	}
+
+	private void pollCounterDeltas(ServerPlayer player, MinecraftServer server) {
+		Map<String, Integer> current = captureCounterStats(player);
+		Map<String, Integer> previous = counterSnapshots.put(player.getUUID(), current);
+		if (previous == null) {
+			return;
+		}
+		recordStatDelta(player, QuestType.BREED_TAME, "any", current, previous, "animals_bred", server);
+		recordStatDelta(player, QuestType.VILLAGER_TRADE, "any", current, previous, "villager_trades", server);
+		recordStatDelta(player, QuestType.ENCHANT_BREW, "enchant", current, previous, "enchanted", server);
+	}
+
+	private void recordStatDelta(ServerPlayer player, QuestType type, String targetId, Map<String, Integer> current,
+			Map<String, Integer> previous, String key, MinecraftServer server) {
+		int delta = current.getOrDefault(key, 0) - previous.getOrDefault(key, 0);
+		if (delta <= 0) {
+			return;
+		}
+		recordCountable(player, type, targetId, delta);
+		communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), type, targetId, delta, server);
+	}
+
+	private void pollTravelDeltas(ServerPlayer player, MinecraftServer server) {
+		int current = captureTravelCm(player);
+		Integer previous = travelSnapshots.get(player.getUUID());
+		if (previous == null) {
+			travelSnapshots.put(player.getUUID(), current);
+			return;
+		}
+		int delta = current - previous;
+		if (delta <= 0) {
+			return;
+		}
+		int blocks = delta / 100;
+		int remainder = delta % 100;
+		travelSnapshots.put(player.getUUID(), current - remainder);
+		if (blocks > 0) {
+			recordCountable(player, QuestType.TRAVEL_DISTANCE, "travel", blocks);
+			communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.TRAVEL_DISTANCE, "travel", blocks, server);
+		}
+	}
+
+	private static Map<String, Integer> captureCounterStats(ServerPlayer player) {
+		ServerStatsCounter stats = player.getStats();
+		Map<String, Integer> out = new HashMap<>();
+		out.put("animals_bred", stats.getValue(Stats.CUSTOM.get(Stats.ANIMALS_BRED)));
+		out.put("villager_trades", stats.getValue(Stats.CUSTOM.get(Stats.TRADED_WITH_VILLAGER)));
+		out.put("enchanted", stats.getValue(Stats.CUSTOM.get(Stats.ENCHANT_ITEM)));
+		return out;
+	}
+
+	private static int captureTravelCm(ServerPlayer player) {
+		ServerStatsCounter stats = player.getStats();
+		List<Identifier> travelStats = List.of(
+				Stats.WALK_ONE_CM, Stats.SPRINT_ONE_CM, Stats.CROUCH_ONE_CM, Stats.SWIM_ONE_CM,
+				Stats.WALK_ON_WATER_ONE_CM, Stats.WALK_UNDER_WATER_ONE_CM, Stats.FLY_ONE_CM,
+				Stats.MINECART_ONE_CM, Stats.BOAT_ONE_CM, Stats.PIG_ONE_CM, Stats.HORSE_ONE_CM,
+				Stats.STRIDER_ONE_CM, Stats.NAUTILUS_ONE_CM, Stats.HAPPY_GHAST_ONE_CM);
+		long total = 0;
+		for (Identifier stat : travelStats) {
+			total += stats.getValue(Stats.CUSTOM.get(stat));
+		}
+		return (int) Math.min(Integer.MAX_VALUE, total);
 	}
 
 	private void pollFishDeltas(ServerPlayer player, MinecraftServer server) {
@@ -767,7 +943,7 @@ public final class QuestService {
 		int delta = current - previous;
 		if (delta > 0) {
 			recordCountable(player, QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta);
-			communityGoal.recordProgress(QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta, server);
+			communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.FISH_CAUGHT, FISH_CAUGHT_TARGET, delta, server);
 		}
 	}
 
@@ -787,7 +963,7 @@ public final class QuestService {
 			int delta = entry.getValue() - prev;
 			if (delta > 0) {
 				recordCountable(player, QuestType.CRAFT_OR_COOK, itemId, delta);
-				communityGoal.recordProgress(QuestType.CRAFT_OR_COOK, itemId, delta, server);
+				communityGoal.recordProgress(player.getUUID(), player.getGameProfile().name(), QuestType.CRAFT_OR_COOK, itemId, delta, server);
 			}
 		}
 	}
@@ -848,6 +1024,8 @@ public final class QuestService {
 			return merged;
 		});
 		fishSnapshots.putIfAbsent(id, captureFishCaughtStat(player));
+		counterSnapshots.putIfAbsent(id, captureCounterStats(player));
+		travelSnapshots.putIfAbsent(id, captureTravelCm(player));
 	}
 
 	// ---------------------------------------------------------------- rerolling daily quests
@@ -1064,6 +1242,17 @@ public final class QuestService {
 					ok = false;
 					deliveredDetail = "command failed: /" + command + " (" + e + ")";
 					log.error("Quest '{}' reward command failed for {}: /{}", quest.id(), playerName, command, e);
+				}
+			}
+			if (quest.hasFinaleReward()) {
+				String finaleCommand = quest.formatFinaleCommand(playerName, uuid);
+				if (!finaleCommand.isEmpty()) {
+					try {
+						server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), finaleCommand);
+					} catch (RuntimeException e) {
+						ok = false;
+						log.error("Quest '{}' finale reward command failed for {}: /{}", quest.id(), playerName, finaleCommand, e);
+					}
 				}
 			}
 			String rewardText = formatRewardDisplay(quest);

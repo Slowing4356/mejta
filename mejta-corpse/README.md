@@ -11,7 +11,7 @@ It is server-side only: the corpse is a vanilla mannequin and the menu is a vani
 
 | | |
 |---|---|
-| Version | 1.2.0 |
+| Version | 1.4.0 |
 | Minecraft | 26.1.2, Fabric Loader 0.19.5 or newer, Fabric API 0.155.3+26.1.2, Java 25 |
 | Requires | MejtaCore 1.4.0 (any version from 1.3.0 up to, not including, 2.0.0 is accepted) |
 | Other libraries | None |
@@ -21,7 +21,7 @@ It is server-side only: the corpse is a vanilla mannequin and the menu is a vani
 1. Put `mejtacore-1.10.0.jar`, `mejtacorpse-1.2.0.jar` and Fabric API in the server's `mods/` folder.
 2. Start the server. The settings file `config/mejta/mejtacorpse.json` is created on first start.
 
-With the `keepInventory` game rule on, players keep their items and no corpse appears. Items with Curse of Vanishing disappear as in vanilla. Experience drops as in vanilla.
+With the `keepInventory` game rule on, players keep their items and no corpse appears. Items with Curse of Vanishing disappear as in vanilla. Experience is stored in the corpse and restored to its owner when the corpse is emptied (`xp.enabled`, on by default); if the owner is offline it is queued for their next join.
 
 ## Using a corpse
 
@@ -46,10 +46,11 @@ When you die, chat tells you where your corpse is. `/corpse` lists your corpses.
 |---|---|---|
 | `/corpse` | `mejtacorpse.use` | Your corpses: ID, place, number of stacks, age, with an **[Open]** button where you may open it from afar |
 | `/corpse open <id>` | the owner, if `access.owner_remote_open` is on or they died in the void; `mejtacorpse.admin` for any corpse | Open a corpse from anywhere |
+| `/corpse share <id> [player]` (alias `/corpse waypoint`) | owner, or `mejtacorpse.admin` | Shares a clickable corpse waypoint/coordinates line with one online player, or everyone |
 | `/corpse list <player>` | `mejtacorpse.admin` | Any player's corpses, also offline players' |
 | `/corpse tp <id>` | `mejtacorpse.admin` | Teleport to a corpse (audited) |
 | `/corpse backups <player>` | `mejtacorpse.restore` | A player's death backups, newest first, with what happened to each corpse and a **[Restore]** button, also for offline players |
-| `/corpse restore <player> <id>` | `mejtacorpse.restore` | Shows what a backup would give back and asks to confirm; `... confirm` gives the items to the player (online) |
+| `/corpse restore <player> <id>` | `mejtacorpse.restore` | Shows what a backup would give back and asks to confirm; `... confirm` gives items/XP now if online, or queues them for the player's next join if offline |
 | `/mejtaadmin mejtacorpse status` | `mejtacorpse.admin` | Number of corpses, active and open ones, and the data scope |
 
 `/corpse` is also available as `/mejtaadmin mejtacorpse corpse`, in case another mod uses the name.
@@ -87,6 +88,7 @@ Stored in `config/mejta/mejtacorpse.json`. Change them in the file, in MejtaCore
 | `backup.per_player` | `10` (0–100) | Deaths per player whose items are backed up; the oldest go first. `0`: no new backups (existing ones are kept). |
 | `backup.keep_days` | `0` (0–3650) | Days after which a backup is deleted, checked when its owner dies or joins. `0`: only newer deaths replace it. |
 | `backup.notify_owner` | `true` | Tell players when staff restore one of their deaths |
+| `xp.enabled` | `true` | Store the player's experience in the corpse and restore it when the corpse is emptied (off: XP drops as in vanilla) |
 | `compat.carryon_immunity` | `true` | Prevent CarryOn and similar pickup mods from picking up, carrying, or moving corpse entities |
 | `compass.enabled` | `true` | Sync vanilla Recovery Compasses to newly created corpses and enable `/corpse compass` |
 | `compass.actionbar_hud` | `true` | Show distance and direction to the nearest active corpse in the action bar when holding a Recovery Compass (`mejtacorpse.compass`) |
@@ -138,7 +140,7 @@ Backups are kept per world on singleplayer and LAN worlds, like corpses.
 
 ## Data and audit
 
-- **Data:** `mejta-data/mejtacorpse/store/corpses/<id>.json` holds each corpse's items as written by the game's own item format (enchantments, names, contents), its place, owner, and the owner's skin texture. On a singleplayer or LAN world it is kept per world (under `store/worlds/<id>/`).
+- **Data:** `mejta-data/mejtacorpse/store/corpses/<id>.json` holds each corpse's items as written by the game's own item format (enchantments, names, contents), its place, owner, XP state and the owner's skin texture. `backups/<uuid>/` holds death backups and `restores/<uuid>/` holds offline restores queued for the next join. On a singleplayer or LAN world it is kept per world (under `store/worlds/<id>/`).
 - **Audit:**
   - looting by someone other than the owner (`corpse.loot`, with the number of items);
   - staff opening (`corpse.open`) and teleporting (`corpse.teleport`);
@@ -187,4 +189,4 @@ xvfb-run ./gradlew runClientGameTest             # real client on a dedicated se
 
 - The corpse is a vanilla mannequin. Its lying direction and look are vanilla's, and it does not turn into a skeleton over time.
 - Items from mods that add their own inventory slots outside the vanilla 41 are dropped by those mods as usual.
-- Experience is not stored in the corpse.
+- Experience stored in a corpse is delivered when the corpse is emptied (or on the next join if the owner is offline); it is not split or dropped with items on expiry without an owner.

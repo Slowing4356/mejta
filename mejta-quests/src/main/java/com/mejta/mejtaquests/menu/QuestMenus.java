@@ -42,10 +42,11 @@ public final class QuestMenus {
 		QuestService service = MejtaQuests.service();
 		List<QuestDefinition> daily = service.activeDailyFor(player);
 		List<QuestDefinition> weekly = service.activeWeeklyFor(player);
+		List<QuestDefinition> chain = service.activeChainFor(player.getUUID());
 		int extraDaily = service.extraDailySlots(player.getUUID());
 		int extraWeekly = service.extraWeeklySlots(player.getUUID());
 
-		ServerMenu.Builder menu = ServerMenu.builder(Component.literal("Daily & Weekly Quests"), 5);
+		ServerMenu.Builder menu = ServerMenu.builder(Component.literal("Quests, Chains & Community"), 6);
 
 		// Row 0: Daily header
 		menu.icon(4, () -> {
@@ -123,6 +124,9 @@ public final class QuestMenus {
 
 		menu.icon(41, () -> communityGoalIcon(service));
 
+		// Row 5 (slots 45..53): story chain quests
+		placeQuestsRow(menu, 45, QuestCycle.CHAIN, chain.size(), player, service);
+
 		menu.closeButton(44);
 		menu.fillEmpty()
 				.refreshEvery(20)
@@ -130,9 +134,20 @@ public final class QuestMenus {
 				.open(player);
 	}
 
+	private static List<QuestDefinition> activeFor(QuestService service, QuestCycle cycle, ServerPlayer player) {
+		return switch (cycle) {
+			case DAILY -> service.activeDailyFor(player);
+			case WEEKLY -> service.activeWeeklyFor(player);
+			case CHAIN -> service.activeChainFor(player.getUUID());
+		};
+	}
+
 	private static void placeQuestsRow(ServerMenu.Builder menu, int rowStart, QuestCycle cycle, int initialCount,
 			ServerPlayer player, QuestService service) {
 		if (initialCount <= 0) {
+			if (cycle == QuestCycle.CHAIN) {
+				return;
+			}
 			menu.icon(rowStart + 4, () -> MenuIcons.of(Items.BARRIER,
 					Component.literal("No quests configured").withStyle(ChatFormatting.GRAY)));
 			return;
@@ -142,17 +157,13 @@ public final class QuestMenus {
 		for (int i = 0; i < count; i++) {
 			final int index = i;
 			menu.button(slots[i], () -> {
-				List<QuestDefinition> current = cycle == QuestCycle.DAILY
-						? service.activeDailyFor(player)
-						: service.activeWeeklyFor(player);
+				List<QuestDefinition> current = activeFor(service, cycle, player);
 				if (index >= current.size()) {
 					return MenuIcons.of(Items.GRAY_STAINED_GLASS_PANE, Component.empty());
 				}
 				return questIcon(player, service, current.get(index));
 			}, click -> {
-				List<QuestDefinition> current = cycle == QuestCycle.DAILY
-						? service.activeDailyFor(click.player())
-						: service.activeWeeklyFor(click.player());
+				List<QuestDefinition> current = activeFor(service, cycle, click.player());
 				if (index >= current.size()) {
 					click.menu().close();
 					return;
@@ -280,25 +291,43 @@ public final class QuestMenus {
 		CommunityGoalService community = service.communityGoal();
 		if (!community.isEnabled()) {
 			return MenuIcons.of(Items.GRAY_DYE,
-					Component.literal("Community Goal").withStyle(ChatFormatting.GRAY),
+					Component.literal("Community Event").withStyle(ChatFormatting.GRAY),
 					MenuIcons.line("Currently disabled"));
 		}
 		CommunityGoalService.GoalState goal = community.currentGoal();
 		String crateName = QuestService.prettyName(community.configuredCrate());
 		List<Component> lore = new ArrayList<>();
-		lore.add(Component.literal(goal.title()).withStyle(ChatFormatting.YELLOW));
-		lore.add(progressBar(goal.progress(), goal.targetAmount()));
-		lore.add(Component.literal("Reward: ").withStyle(ChatFormatting.GRAY)
-				.append(Component.literal("All Players 1x " + crateName + " Key").withStyle(ChatFormatting.AQUA)));
-		if (goal.completed()) {
-			lore.add(Component.literal("COMPLETED this week!").withStyle(ChatFormatting.GREEN));
-		} else {
-			lore.add(MenuIcons.line("Resets in: " + QuestPeriod.formatDuration(
-					QuestPeriod.timeUntilWeeklyReset(service.now()))));
+		if (goal.phase() == CommunityGoalService.Phase.VOTING) {
+			lore.add(MenuIcons.line("Vote in chat or with /quests vote <1-" + goal.options().size() + ">:"));
+			for (int i = 0; i < goal.options().size(); i++) {
+				CommunityGoalService.EventTemplate t = CommunityGoalService.templateById(goal.options().get(i));
+				if (t != null) {
+					lore.add(Component.literal(" [" + (i + 1) + "] " + t.title()).withStyle(ChatFormatting.YELLOW));
+				}
+			}
+			lore.add(MenuIcons.line("Voting ends in " + CommunityGoalService.formatTime(goal.voteEndMillis() - community.nowMillis())));
+			return MenuIcons.of(Items.BEACON, Component.literal("Community Event Vote").withStyle(ChatFormatting.AQUA), lore);
 		}
-		return MenuIcons.of(goal.completed() ? Items.EMERALD_BLOCK : Items.BEACON,
-				Component.literal("Weekly Community Goal").withStyle(goal.completed() ? ChatFormatting.GREEN : ChatFormatting.AQUA),
-				lore);
+		if (goal.phase() == CommunityGoalService.Phase.ACTIVE) {
+			lore.add(Component.literal(goal.title()).withStyle(ChatFormatting.YELLOW));
+			lore.add(progressBar(goal.progress(), goal.targetAmount()));
+			lore.add(MenuIcons.line("Ends in " + CommunityGoalService.formatTime(goal.eventEndMillis() - community.nowMillis())));
+			lore.add(Component.literal("Reward: ").withStyle(ChatFormatting.GRAY)
+					.append(Component.literal("Top 3: 1x " + crateName + " Key + shared coin pool").withStyle(ChatFormatting.AQUA)));
+			lore.add(MenuIcons.line(goal.contributors().size() + " contributor(s) so far"));
+			return MenuIcons.of(Items.BEACON, Component.literal("Community Event Active").withStyle(ChatFormatting.AQUA), lore);
+		}
+		if (goal.phase() == CommunityGoalService.Phase.COMPLETED) {
+			lore.add(Component.literal(goal.title()).withStyle(ChatFormatting.YELLOW));
+			lore.add(Component.literal("COMPLETED! Rewards paid to contributors.").withStyle(ChatFormatting.GREEN));
+			lore.add(MenuIcons.line("Next vote in " + CommunityGoalService.formatTime(goal.nextVoteMillis() - community.nowMillis())));
+			return MenuIcons.of(Items.EMERALD_BLOCK, Component.literal("Community Event Complete").withStyle(ChatFormatting.GREEN), lore);
+		}
+		lore.add(MenuIcons.line(goal.phase() == CommunityGoalService.Phase.EXPIRED
+				? "Last event expired without finishing."
+				: "No event running right now."));
+		lore.add(MenuIcons.line("Next vote in " + CommunityGoalService.formatTime(goal.nextVoteMillis() - community.nowMillis())));
+		return MenuIcons.of(Items.CLOCK, Component.literal("Community Event").withStyle(ChatFormatting.GRAY), lore);
 	}
 
 	public static MutableComponent progressBar(int progress, int required) {

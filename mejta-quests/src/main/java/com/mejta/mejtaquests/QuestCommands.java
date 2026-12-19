@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -56,6 +57,10 @@ public final class QuestCommands {
 						.then(Commands.argument("quest", StringArgumentType.word())
 								.suggests(QuestCommands::suggestRerollableDaily)
 								.executes(QuestCommands::reroll)))
+				.then(Commands.literal("vote")
+						.executes(QuestCommands::voteStatus)
+						.then(Commands.argument("option", IntegerArgumentType.integer(1, CommunityGoalService.VOTE_OPTIONS))
+								.executes(QuestCommands::vote)))
 				.then(admin());
 	}
 
@@ -90,13 +95,35 @@ public final class QuestCommands {
 				.append(Component.literal(" | Rerolls: ").withStyle(ChatFormatting.GRAY))
 				.append(Component.literal(remaining + "/" + maxRerolls).withStyle(remaining > 0 ? ChatFormatting.YELLOW : ChatFormatting.DARK_GRAY)));
 
+		List<QuestDefinition> chain = service.activeChainFor(player.getUUID());
+		if (!chain.isEmpty()) {
+			player.sendSystemMessage(Component.literal("=== Quest Chains ===").withStyle(ChatFormatting.LIGHT_PURPLE));
+			printSection(player, service, chain, data);
+		}
+
 		CommunityGoalService community = service.communityGoal();
 		if (community.isEnabled()) {
 			CommunityGoalService.GoalState goal = community.currentGoal();
-			player.sendSystemMessage(Component.literal("Community Goal: ").withStyle(ChatFormatting.AQUA)
-					.append(Component.literal(goal.title() + " ").withStyle(ChatFormatting.WHITE))
-					.append(QuestMenus.progressBar(goal.progress(), goal.targetAmount()))
-					.append(goal.completed() ? Component.literal(" [COMPLETED]").withStyle(ChatFormatting.GREEN) : Component.empty()));
+			if (goal.phase() == CommunityGoalService.Phase.VOTING) {
+				player.sendSystemMessage(Component.literal("Community Event Vote (" + CommunityGoalService.formatTime(
+						goal.voteEndMillis() - community.nowMillis()) + " left): ").withStyle(ChatFormatting.AQUA));
+				for (int i = 0; i < goal.options().size(); i++) {
+					CommunityGoalService.EventTemplate t = CommunityGoalService.templateById(goal.options().get(i));
+					if (t != null) {
+						player.sendSystemMessage(Component.literal("  [" + (i + 1) + "] " + t.title() + " - " + t.instructions())
+								.withStyle(ChatFormatting.GRAY));
+					}
+				}
+			} else if (goal.phase() == CommunityGoalService.Phase.ACTIVE) {
+				player.sendSystemMessage(Component.literal("Community Event: ").withStyle(ChatFormatting.AQUA)
+						.append(Component.literal(goal.title() + " ").withStyle(ChatFormatting.WHITE))
+						.append(QuestMenus.progressBar(goal.progress(), goal.targetAmount()))
+						.append(Component.literal(" " + CommunityGoalService.formatTime(goal.eventEndMillis() - community.nowMillis()))
+								.withStyle(ChatFormatting.GRAY)));
+			} else if (goal.completed()) {
+				player.sendSystemMessage(Component.literal("Community Event: " + goal.title() + " completed!")
+						.withStyle(ChatFormatting.GREEN));
+			}
 		}
 
 		long ready = service.countClaimable(player);
@@ -168,6 +195,47 @@ public final class QuestCommands {
 			case DISABLED -> c.getSource().sendFailure(Component.literal("Quests are currently disabled."));
 		}
 		return 0;
+	}
+
+	private static int voteStatus(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+		ServerPlayer player = c.getSource().getPlayerOrException();
+		CommunityGoalService community = MejtaQuests.service().communityGoal();
+		if (!community.isEnabled()) {
+			player.sendSystemMessage(Component.literal("Community events are disabled.").withStyle(ChatFormatting.GRAY));
+			return 0;
+		}
+		CommunityGoalService.GoalState state = community.currentGoal();
+		if (state.phase() != CommunityGoalService.Phase.VOTING) {
+			player.sendSystemMessage(Component.literal("[Community Event] " + (state.phase() == CommunityGoalService.Phase.ACTIVE
+					? state.title() + " is active [" + state.progress() + "/" + state.targetAmount() + "]"
+					: "No vote is open right now.")).withStyle(ChatFormatting.GRAY));
+			return 0;
+		}
+		player.sendSystemMessage(Component.literal("Vote for the next community event (" + CommunityGoalService.formatTime(
+				state.voteEndMillis() - community.nowMillis()) + " left): /quests vote <1-" + state.options().size() + ">")
+				.withStyle(ChatFormatting.AQUA));
+		for (int i = 0; i < state.options().size(); i++) {
+			CommunityGoalService.EventTemplate t = CommunityGoalService.templateById(state.options().get(i));
+			if (t != null) {
+				player.sendSystemMessage(Component.literal(" [" + (i + 1) + "] " + t.title() + " - " + t.instructions())
+						.withStyle(ChatFormatting.WHITE));
+			}
+		}
+		return 1;
+	}
+
+	private static int vote(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+		ServerPlayer player = c.getSource().getPlayerOrException();
+		int option = IntegerArgumentType.getInteger(c, "option");
+		CommunityGoalService community = MejtaQuests.service().communityGoal();
+		if (!community.isEnabled() || !community.vote(player.getUUID(), option)) {
+			player.sendSystemMessage(Component.literal("That vote cannot be counted right now.").withStyle(ChatFormatting.RED));
+			return 0;
+		}
+		CommunityGoalService.EventTemplate t = community.voteOptions().stream().skip(option - 1).findFirst().orElse(null);
+		player.sendSystemMessage(Component.literal("Vote counted" + (t != null ? " for " + t.title() : "") + ".")
+				.withStyle(ChatFormatting.GREEN));
+		return 1;
 	}
 
 	private static CompletableFuture<Suggestions> suggestRerollableDaily(

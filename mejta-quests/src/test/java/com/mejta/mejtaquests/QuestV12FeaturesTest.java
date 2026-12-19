@@ -61,6 +61,8 @@ class QuestV12FeaturesTest {
 		assertEquals("explorer", config.get(QuestSettings.STREAK_DAY3_CRATE));
 		assertEquals("mythic", config.get(QuestSettings.STREAK_DAY7_CRATE));
 		assertEquals("mythic", config.get(QuestSettings.COMMUNITY_REWARD_CRATE));
+		assertEquals(5, config.get(QuestSettings.COMMUNITY_VOTE_MINUTES));
+		assertEquals(40, config.get(QuestSettings.COMMUNITY_EVENT_MINUTES));
 
 		QuestService service = new QuestService(
 				new QuestStore(new TestDataStore()),
@@ -233,102 +235,183 @@ class QuestV12FeaturesTest {
 	}
 
 	@Test
-	void communityGoalProgressAndCompletionIsIdempotentWithWriteNow() {
+	void communityEventsVoteFinishRewardTopThreeAndSplitMoneyByContribution() {
 		TestDataStore dataStore = new TestDataStore();
 		TestConfig config = new TestConfig(QuestSettings.SPEC);
 		config.set(QuestSettings.COMMUNITY_ENABLED, true);
 		config.set(QuestSettings.COMMUNITY_BOSSBAR, true);
+		config.set(QuestSettings.COMMUNITY_VOTE_MINUTES, 5);
+		config.set(QuestSettings.COMMUNITY_EVENT_MINUTES, 40);
+		config.set(QuestSettings.COMMUNITY_COOLDOWN_MINUTES, 15);
+		config.set(QuestSettings.COMMUNITY_MONEY_POOL, 900);
 		config.set(QuestSettings.COMMUNITY_REWARD_CRATE, "mythic");
-		config.set(QuestSettings.COMMUNITY_REWARD_COMMAND, "crates giveall {crate} 1");
-
-		// Pick a week whose template is MINING ("Mine 5,000 Ores Together")
-		Instant miningWeek = findInstantForCommunityType(QuestType.MINING);
-		AtomicReference<Instant> nowRef = new AtomicReference<>(miningWeek);
+		config.set(QuestSettings.COMMUNITY_REWARD_COMMAND, "crates give {player} {crate} 1");
+		AtomicReference<Instant> nowRef = new AtomicReference<>(Instant.parse("2026-12-18T12:00:00Z"));
 		Clock clock = fixedMutableClock(nowRef);
 
-		List<String> executedCommands = new ArrayList<>();
+		List<String> crateAwards = new ArrayList<>();
+		List<String> moneyAwards = new ArrayList<>();
 		List<Notification> publishedNotifications = new ArrayList<>();
-		AtomicInteger bossBarShows = new AtomicInteger();
-		AtomicInteger bossBarRemovals = new AtomicInteger();
+		CommunityGoalService.RewardSink sink = new CommunityGoalService.RewardSink() {
+			@Override
+			public void giveCrate(MinecraftServer server, String playerName, String crateId, String commandPattern) {
+				crateAwards.add(playerName + ":" + crateId);
+			}
 
-		CommunityGoalService community = new CommunityGoalService(
-				dataStore,
-				config,
-				LoggerFactory.getLogger("test"),
-				clock,
-				(cmd, goal, crate, server) -> executedCommands.add(cmd),
-				publishedNotifications::add,
-				new CommunityGoalService.BossBarBridge() {
+			@Override
+			public void giveMoney(MinecraftServer server, UUID playerId, String playerName, long wholeCoins, String reason) {
+				moneyAwards.add(playerName + ":" + wholeCoins);
+			}
+		};
+		CommunityGoalService.BossBarBridge bars = new CommunityGoalService.BossBarBridge() {
+			@Override
+			public void show(MinecraftServer server, String id, Component title, float progress, BossEvent.BossBarColor color) {
+			}
+
+			@Override
+			public void remove(String id) {
+			}
+		};
+		CommunityGoalService community = new CommunityGoalService(dataStore, config, LoggerFactory.getLogger("test"), clock, sink,
+				publishedNotifications::add, bars);
+
+		community.tick(null);
+		CommunityGoalService.GoalState voting = community.currentGoal();
+		assertEquals(CommunityGoalService.Phase.VOTING, voting.phase());
+		assertEquals(5, voting.options().size());
+		assertEquals(nowRef.get().toEpochMilli() + 5 * 60_000L, voting.voteEndMillis());
+
+		// Pick an option with a target large enough to split among four contributors.
+		int chosen = 0;
+		for (int i = 0; i < voting.options().size(); i++) {
+			CommunityGoalService.EventTemplate t = CommunityGoalService.templateById(voting.options().get(i));
+			if (t != null && t.targetAmount() >= 20) {
+				chosen = i;
+				break;
+			}
+		}
+		UUID p1 = UUID.randomUUID();
+		UUID p2 = UUID.randomUUID();
+		UUID p3 = UUID.randomUUID();
+		UUID p4 = UUID.randomUUID();
+		assertTrue(community.vote(p1, chosen + 1));
+		assertTrue(community.vote(p2, chosen + 1));
+		assertTrue(community.vote(p3, chosen + 1));
+		nowRef.set(nowRef.get().plusSeconds(5 * 60));
+		community.tick(null);
+		CommunityGoalService.GoalState active = community.currentGoal();
+		assertEquals(CommunityGoalService.Phase.ACTIVE, active.phase());
+		assertEquals(active.eventEndMillis(), nowRef.get().toEpochMilli() + 40 * 60_000L);
+		assertTrue(active.targetAmount() >= 20);
+
+		String targetId = List.of("minecraft:deepslate_diamond_ore", "minecraft:stone", "minecraft:oak_log", "minecraft:iron_ingot",
+				"minecraft:bread", "minecraft:zombie", "minecraft:wither", "minecraft:torch", "minecraft:netherrack",
+				"minecraft:plains", "any").stream().filter(active::matchesTarget).findFirst().orElseThrow();
+		// Non-matching input does not advance.
+		if (!active.matchesTarget("mymod:not_matching")) {
+			assertFalse(community.recordProgress(p1, "P1", active.type(), "mymod:not_matching", 10, null));
+		}
+		int target = active.targetAmount();
+		int a1 = target * 60 / 100;
+		int a2 = target * 25 / 100;
+		int a3 = target * 10 / 100;
+		int a4 = target - a1 - a2 - a3;
+		assertFalse(community.recordProgress(p1, "P1", active.type(), targetId, a1, null));
+		assertFalse(community.recordProgress(p2, "P2", active.type(), targetId, a2, null));
+		assertFalse(community.recordProgress(p3, "P3", active.type(), targetId, a3, null));
+		assertFalse(community.currentGoal().completed());
+
+		// Simulate writeNow failure on completion: rewards and notification must be withheld.
+		dataStore.failWriteNow.set(true);
+		assertFalse(community.recordProgress(p4, "P4", active.type(), targetId, a4, null));
+		assertTrue(crateAwards.isEmpty());
+		assertTrue(publishedNotifications.isEmpty());
+		assertFalse(community.currentGoal().completed());
+
+		// Recover disk -> completion succeeds, persists via writeNow, gives keys to top 3 and splits the pool.
+		dataStore.failWriteNow.set(false);
+		int writesBefore = dataStore.writeNowCount.get();
+		assertTrue(community.recordProgress(p4, "P4", active.type(), targetId, a4, null));
+		assertEquals(writesBefore + 1, dataStore.writeNowCount.get());
+		assertTrue(community.currentGoal().completed());
+		assertEquals(target, community.currentGoal().progress());
+		assertEquals(3, crateAwards.size());
+		assertTrue(crateAwards.stream().allMatch(s -> s.endsWith(":mythic")));
+		assertTrue(crateAwards.contains("P1:mythic") && crateAwards.contains("P2:mythic") && crateAwards.contains("P3:mythic"));
+		assertEquals(4, moneyAwards.size());
+		long totalMoney = moneyAwards.stream().mapToLong(s -> Long.parseLong(s.substring(s.indexOf(':') + 1))).sum();
+		assertEquals(900, totalMoney);
+		long m1 = moneyOf(moneyAwards, "P1");
+		long m2 = moneyOf(moneyAwards, "P2");
+		long m3 = moneyOf(moneyAwards, "P3");
+		long m4 = moneyOf(moneyAwards, "P4");
+		assertTrue(m1 > m2 && m2 > m3 && m3 > m4, "weighted shares: " + moneyAwards);
+		assertEquals(1, publishedNotifications.size());
+		assertEquals("mejtaquests.community", publishedNotifications.getFirst().channel());
+
+		// Subsequent progress and a restarted service must not pay twice.
+		assertFalse(community.recordProgress(p1, "P1", active.type(), targetId, 5, null));
+		assertEquals(3, crateAwards.size());
+		CommunityGoalService reloaded = new CommunityGoalService(dataStore, config, LoggerFactory.getLogger("test"), clock, sink,
+				publishedNotifications::add, bars);
+		assertTrue(reloaded.currentGoal().completed());
+		assertFalse(reloaded.recordProgress(p1, "P1", active.type(), targetId, 5, null));
+		assertEquals(3, crateAwards.size());
+
+		// After the cooldown a fresh vote starts.
+		nowRef.set(nowRef.get().plusSeconds(15 * 60 + 1));
+		reloaded.tick(null);
+		assertEquals(CommunityGoalService.Phase.VOTING, reloaded.currentGoal().phase());
+		assertEquals(5, reloaded.currentGoal().options().size());
+	}
+
+	@Test
+	void communityEventExpiresAfterFortyMinutesWithoutRewards() {
+		TestDataStore dataStore = new TestDataStore();
+		TestConfig config = new TestConfig(QuestSettings.SPEC);
+		config.set(QuestSettings.COMMUNITY_ENABLED, true);
+		config.set(QuestSettings.COMMUNITY_EVENT_MINUTES, 40);
+		config.set(QuestSettings.COMMUNITY_COOLDOWN_MINUTES, 15);
+		AtomicReference<Instant> nowRef = new AtomicReference<>(Instant.parse("2026-12-18T12:00:00Z"));
+		Clock clock = fixedMutableClock(nowRef);
+		List<String> awards = new ArrayList<>();
+		CommunityGoalService community = new CommunityGoalService(dataStore, config, LoggerFactory.getLogger("test"), clock,
+				new CommunityGoalService.RewardSink() {
+					@Override
+					public void giveCrate(MinecraftServer server, String playerName, String crateId, String commandPattern) {
+						awards.add(playerName);
+					}
+
+					@Override
+					public void giveMoney(MinecraftServer server, UUID playerId, String playerName, long wholeCoins, String reason) {
+						awards.add(playerName);
+					}
+				}, n -> {}, new CommunityGoalService.BossBarBridge() {
 					@Override
 					public void show(MinecraftServer server, String id, Component title, float progress, BossEvent.BossBarColor color) {
-						bossBarShows.incrementAndGet();
 					}
 
 					@Override
 					public void remove(String id) {
-						bossBarRemovals.incrementAndGet();
 					}
 				});
+		community.tick(null);
+		assertEquals(CommunityGoalService.Phase.VOTING, community.currentGoal().phase());
+		nowRef.set(nowRef.get().plusSeconds(5 * 60));
+		community.tick(null);
+		assertEquals(CommunityGoalService.Phase.ACTIVE, community.currentGoal().phase());
+		nowRef.set(nowRef.get().plusSeconds(40 * 60));
+		community.tick(null);
+		assertEquals(CommunityGoalService.Phase.EXPIRED, community.currentGoal().phase());
+		assertTrue(awards.isEmpty());
+		nowRef.set(nowRef.get().plusSeconds(15 * 60));
+		community.tick(null);
+		assertEquals(CommunityGoalService.Phase.VOTING, community.currentGoal().phase());
+	}
 
-		CommunityGoalService.GoalState initial = community.currentGoal();
-		assertEquals(QuestType.MINING, initial.type());
-		assertFalse(initial.completed());
-
-		// Non-matching block does not advance
-		assertFalse(community.recordProgress(QuestType.MINING, "minecraft:stone", 100, null));
-		assertEquals(0, community.currentGoal().progress());
-
-		// Matching ore advances progress
-		assertFalse(community.recordProgress(QuestType.MINING, "minecraft:deepslate_diamond_ore", 4900, null));
-		assertEquals(4900, community.currentGoal().progress());
-		assertFalse(community.currentGoal().completed());
-
-		// Simulate writeNow failure on completion: reward and notification MUST be withheld
-		dataStore.failWriteNow.set(true);
-		assertFalse(community.recordProgress(QuestType.MINING, "minecraft:iron_ore", 100, null));
-		assertTrue(executedCommands.isEmpty());
-		assertTrue(publishedNotifications.isEmpty());
-		assertFalse(community.currentGoal().completed());
-
-		// Recover disk -> completion succeeds, persists via writeNow, runs key-all, and notifies MejtaDiscord
-		dataStore.failWriteNow.set(false);
-		int writesBefore = dataStore.writeNowCount.get();
-		assertTrue(community.recordProgress(QuestType.MINING, "minecraft:iron_ore", 100, null));
-		assertEquals(writesBefore + 1, dataStore.writeNowCount.get());
-		assertTrue(community.currentGoal().completed());
-		assertEquals(5000, community.currentGoal().progress());
-		assertEquals(List.of("crates giveall mythic 1"), executedCommands);
-		assertEquals(1, publishedNotifications.size());
-		Notification n = publishedNotifications.getFirst();
-		assertEquals("mejtaquests.community", n.channel());
-		assertEquals(Severity.INFO, n.severity());
-
-		// Subsequent progress and newly created service instance (restart) must NOT re-trigger
-		assertFalse(community.recordProgress(QuestType.MINING, "minecraft:iron_ore", 500, null));
-		assertEquals(1, executedCommands.size());
-
-		CommunityGoalService reloaded = new CommunityGoalService(
-				dataStore, config, LoggerFactory.getLogger("test"), clock,
-				(cmd, goal, crate, server) -> executedCommands.add(cmd),
-				publishedNotifications::add,
-				new CommunityGoalService.BossBarBridge() {
-					@Override
-					public void show(MinecraftServer server, String id, Component title, float progress, BossEvent.BossBarColor color) {}
-
-					@Override
-					public void remove(String id) {}
-				});
-		assertTrue(reloaded.currentGoal().completed());
-		assertFalse(reloaded.recordProgress(QuestType.MINING, "minecraft:iron_ore", 50, null));
-		assertEquals(1, executedCommands.size());
-
-		// Next ISO week rotates cleanly to a different goal
-		Instant nextWeek = miningWeek.plusSeconds(7 * 24 * 3600L);
-		nowRef.set(nextWeek);
-		CommunityGoalService.GoalState rotated = reloaded.currentGoal();
-		assertNotEquals(initial.goalId(), rotated.goalId());
-		assertEquals(0, rotated.progress());
-		assertFalse(rotated.completed());
+	private static long moneyOf(List<String> awards, String name) {
+		return awards.stream().filter(s -> s.startsWith(name + ":")).mapToLong(s -> Long.parseLong(s.substring(s.indexOf(':') + 1)))
+				.findFirst().orElse(-1);
 	}
 
 	@Test
@@ -478,20 +561,11 @@ class QuestV12FeaturesTest {
 				case MOB_KILL -> "minecraft:zombie";
 				case FISH_CAUGHT -> QuestService.FISH_CAUGHT_TARGET;
 				case BIOME_EXPLORE -> "regions_unexplored:redwoods";
+				case SMELTING, BLOCK_PLACE, BREED_TAME, VILLAGER_TRADE, ENCHANT_BREW, TRAVEL_DISTANCE, BOSS_KILL, CRATE_OPEN,
+						MARKET_SALE -> "any";
 			};
 			service.recordCountableProgress(playerId, playerName, quest.type(), target, quest.required());
 		}
-	}
-
-	private static Instant findInstantForCommunityType(QuestType targetType) {
-		Instant base = Instant.parse("2026-12-14T12:00:00Z");
-		for (int week = 0; week < 10; week++) {
-			Instant candidate = base.plusSeconds(week * 7L * 24L * 3600L);
-			if (CommunityGoalService.templateForWeek(QuestPeriod.weeklyKey(candidate)).type() == targetType) {
-				return candidate;
-			}
-		}
-		throw new IllegalStateException("No community template found for " + targetType);
 	}
 
 	private static Clock fixedMutableClock(AtomicReference<Instant> nowRef) {

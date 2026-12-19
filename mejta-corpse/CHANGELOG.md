@@ -1,5 +1,16 @@
 # MejtaCorpse changelog
 
+## 1.4.0
+
+- **XP in corpses:** the dead player's experience is stored in the corpse (`xp.enabled`, on by default) and restored to its owner when the corpse is emptied (or queued for their next join if they are offline). Vanilla no longer drops the XP orbs when the corpse takes it.
+- **Waypoint sharing:** `/corpse share <id> [player]` (alias `/corpse waypoint`) broadcasts or sends a clickable corpse waypoint/coordinates line to online players.
+- **Offline backup restores:** `/corpse restore <player> <id> [confirm]` now accepts offline players; the items and XP are stored in a durable restore queue and delivered on their next join (also restored from backups). New data under `restores/<uuid>/`.
+- Death backups now include stored XP; corpse records include `xp_level`/`xp_progress`/`xp_total` (old records still load).
+
+## 1.3.0
+
+- Added Backups and Compass/Waypoint features from the earlier release; see the README for the full command/settings list.
+
 ## 1.2.0
 
 - **Death backups:** the items of each player's last 10 deaths are kept (`backup.per_player`, 0 to 100; `backup.keep_days` deletes older ones), with what then happened to the corpse: who took how many items, or whether it expired.

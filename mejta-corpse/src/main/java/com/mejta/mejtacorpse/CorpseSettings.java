@@ -42,6 +42,8 @@ public final class CorpseSettings {
 			.describedAs("Days after which a death backup is deleted (checked when its owner dies or joins). 0 = only newer deaths replace it");
 	public static final Setting<Boolean> BACKUP_NOTIFY_OWNER = Setting.bool("backup.notify_owner", true)
 			.describedAs("Tell a player when staff restore the items of one of their deaths");
+	public static final Setting<Boolean> XP_ENABLED = Setting.bool("xp.enabled", true)
+			.describedAs("Store the dead player's experience in their corpse and restore it when the corpse is emptied (off: XP drops as in vanilla)");
 	public static final Setting<Boolean> CARRYON_IMMUNITY = Setting.bool("compat.carryon_immunity", true)
 			.describedAs("Prevent CarryOn and similar pickup mods from picking up, carrying, or moving corpse entities");
 	public static final Setting<Boolean> COMPASS_ENABLED = Setting.bool("compass.enabled", true)
@@ -52,7 +54,7 @@ public final class CorpseSettings {
 	public static final ConfigSpec SPEC = ConfigSpec.builder(1)
 			.add(ENABLED, PUBLIC_AFTER_MINUTES, OWNER_REMOTE_OPEN, MAX_DISTANCE, EXPIRE_MINUTES, EXPIRE_ACTION, SHOW_SKIN, SHOW_NAME,
 					SHOW_ARMOR, DEATH_MESSAGE, DEATH_COORDS_REQUIRE_PERM, AUDIT_LOOTING, BACKUP_PER_PLAYER, BACKUP_KEEP_DAYS, BACKUP_NOTIFY_OWNER,
-					CARRYON_IMMUNITY, COMPASS_ENABLED, COMPASS_ACTIONBAR_HUD)
+					XP_ENABLED, CARRYON_IMMUNITY, COMPASS_ENABLED, COMPASS_ACTIONBAR_HUD)
 			.build();
 
 	private CorpseSettings() {

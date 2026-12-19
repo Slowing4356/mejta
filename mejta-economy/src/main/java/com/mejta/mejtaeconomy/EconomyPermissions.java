@@ -18,8 +18,14 @@ public final class EconomyPermissions {
 			.describedAs("See your own recent transactions with /eco history");
 	public static final MejtaPermission ADMIN = MejtaPermission.of("mejtaeconomy.admin", PermissionLevel.ADMINS)
 			.describedAs("Give, take and set any player's money and see anyone's transactions (/eco give|take|set|reset|history; audited)");
+	public static final MejtaPermission TRADE = MejtaPermission.of("mejtaeconomy.trade", PermissionLevel.ALL)
+			.describedAs("Trade items safely with other online players (/trade)");
+	public static final MejtaPermission MAIL = MejtaPermission.of("mejtaeconomy.mail", PermissionLevel.ALL)
+			.describedAs("Send and receive offline messages (/mail)");
+	public static final MejtaPermission IGNORE = MejtaPermission.of("mejtaeconomy.ignore", PermissionLevel.ALL)
+			.describedAs("Ignore players so their chat and mail are hidden (/ignore)");
 
-	public static final MejtaPermission[] ALL = {BALANCE, BALANCE_OTHERS, PAY, BALTOP, HISTORY, ADMIN};
+	public static final MejtaPermission[] ALL = {BALANCE, BALANCE_OTHERS, PAY, BALTOP, HISTORY, ADMIN, TRADE, MAIL, IGNORE};
 
 	private EconomyPermissions() {
 	}

@@ -5,15 +5,21 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.mojang.authlib.GameProfile;
+
+import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
 import com.mejta.mejtacore.api.economy.EconomyResult;
 import com.mejta.mejtacore.api.economy.EconomyService;
 import com.mejta.mejtaeconomy.MejtaEconomy;
+import com.mejta.mejtaeconomy.SocialService;
 
 /**
  * Server game test: on a headless server with MejtaCore and MejtaEconomy, money moves through MejtaCore's
@@ -62,5 +68,67 @@ public class MejtaEconomyGameTest {
 		eco.withdraw(A, eco.balance(A) - startA, "test", "cleanup");
 		eco.withdraw(B, eco.balance(B), "test", "cleanup");
 		helper.succeed();
+	}
+
+	@GameTest(maxTicks = 20)
+	public void tradeAndSocial(GameTestHelper helper) {
+		MinecraftServer server = helper.getLevel().getServer();
+		for (String name : List.of("trade", "mail", "ignore")) {
+			helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild(name) != null,
+					Component.literal("/" + name + " is registered"));
+		}
+		SocialService social = MejtaEconomy.social();
+		social.setPlayerSaver(p -> true);
+		UUID aId = UUID.fromString("00000000-0000-4000-8000-0000000ec0b1");
+		UUID bId = UUID.fromString("00000000-0000-4000-8000-0000000ec0b2");
+		FakePlayer a = FakePlayer.get(helper.getLevel(), new GameProfile(aId, "trade_a"));
+		FakePlayer b = FakePlayer.get(helper.getLevel(), new GameProfile(bId, "trade_b"));
+		social.trackPlayerForTests(a);
+		social.trackPlayerForTests(b);
+		a.getInventory().clearContent();
+		b.getInventory().clearContent();
+		a.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 5));
+		b.getInventory().setItem(0, new ItemStack(Items.EMERALD, 3));
+
+		helper.assertTrue(social.requestTrade(a, b).isEmpty(), Component.literal("request sent"));
+		helper.assertTrue(social.acceptTrade(b, a).isEmpty(), Component.literal("request accepted"));
+		helper.assertTrue(social.addOffer(a, 0).isEmpty(), Component.literal("A offers diamonds"));
+		helper.assertTrue(social.addOffer(b, 0).isEmpty(), Component.literal("B offers emeralds"));
+		helper.assertTrue(social.confirmTrade(a).isEmpty(), Component.literal("A confirms"));
+		helper.assertTrue(social.sessionOf(a.getUUID()).isPresent(), Component.literal("trade still waiting for B"));
+		helper.assertTrue(social.confirmTrade(b).isEmpty(), Component.literal("B confirms; swap completes"));
+		helper.assertTrue(social.sessionOf(a.getUUID()).isEmpty(), Component.literal("trade closed"));
+		helper.assertValueEqual(count(a, Items.DIAMOND), 0, Component.literal("A gave diamonds"));
+		helper.assertValueEqual(count(a, Items.EMERALD), 3, Component.literal("A got emeralds"));
+		helper.assertValueEqual(count(b, Items.DIAMOND), 5, Component.literal("B got diamonds"));
+		helper.assertValueEqual(count(b, Items.EMERALD), 0, Component.literal("B gave emeralds"));
+
+		// A missing offered item aborts the swap without moving anything.
+		a.getInventory().setItem(0, new ItemStack(Items.IRON_INGOT, 2));
+		b.getInventory().setItem(0, ItemStack.EMPTY);
+		helper.assertTrue(social.requestTrade(a, b).isEmpty(), Component.literal("second request"));
+		helper.assertTrue(social.acceptTrade(b, a).isEmpty(), Component.literal("second accepted"));
+		helper.assertTrue(social.addOffer(a, 0).isEmpty(), Component.literal("A offers iron"));
+		a.getInventory().clearContent();
+		b.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 1));
+		helper.assertTrue(social.addOffer(b, 0).isEmpty(), Component.literal("B offers gold"));
+		helper.assertTrue(social.confirmTrade(a).isEmpty(), Component.literal("A confirms second"));
+		helper.assertTrue(social.confirmTrade(b).isPresent(), Component.literal("missing iron cancels swap"));
+		helper.assertValueEqual(count(b, Items.GOLD_INGOT), 1, Component.literal("B kept gold after failed swap"));
+		helper.assertValueEqual(count(a, Items.IRON_INGOT), 0, Component.literal("A did not receive gold"));
+		social.cancelTrade(a, "test cleanup");
+		social.setPlayerSaver(null);
+		helper.succeed();
+	}
+
+	private static int count(FakePlayer player, net.minecraft.world.item.Item item) {
+		int n = 0;
+		for (int i = 0; i < SocialService.MAIN_SLOTS; i++) {
+			ItemStack s = player.getInventory().getItem(i);
+			if (s.is(item)) {
+				n += s.getCount();
+			}
+		}
+		return n;
 	}
 }

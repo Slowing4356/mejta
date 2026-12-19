@@ -218,6 +218,8 @@ class QuestClaimTest {
 			case MOB_KILL -> "minecraft:zombie";
 			case BIOME_EXPLORE -> "regions_unexplored:redwoods";
 			case FISH_CAUGHT -> QuestService.FISH_CAUGHT_TARGET;
+			case SMELTING, BLOCK_PLACE, BREED_TAME, VILLAGER_TRADE, ENCHANT_BREW, TRAVEL_DISTANCE, BOSS_KILL, CRATE_OPEN,
+					MARKET_SALE -> "any";
 		};
 	}
 

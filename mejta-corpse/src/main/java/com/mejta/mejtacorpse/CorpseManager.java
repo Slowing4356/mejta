@@ -49,7 +49,10 @@ import com.mejta.mejtacorpse.data.Access;
 import com.mejta.mejtacorpse.data.BackupStore;
 import com.mejta.mejtacorpse.data.CorpseRecord;
 import com.mejta.mejtacorpse.data.CorpseStore;
+import com.mejta.mejtacorpse.data.CorpseXp;
 import com.mejta.mejtacorpse.data.DeathBackup;
+import com.mejta.mejtacorpse.data.PendingRestore;
+import com.mejta.mejtacorpse.data.RestoreQueue;
 import com.mejta.mejtacorpse.data.SlotLayout;
 import com.mejta.mejtacorpse.menu.CorpseMenu;
 import com.mejta.mejtacorpse.mixin.PlayerListInvoker;
@@ -97,6 +100,7 @@ public final class CorpseManager {
 	private final ConfigHandle config;
 	private final CorpseStore store;
 	private final CorpseBackups backups;
+	private final RestoreQueue restoreQueue;
 	private final Map<String, LiveCorpse> live = new HashMap<>();
 	/** Corpse entities MejtaCorpse itself removes: their removal must not trigger a repair. */
 	private final Set<UUID> ownRemovals = ConcurrentHashMap.newKeySet();
@@ -106,7 +110,8 @@ public final class CorpseManager {
 	public CorpseManager(ConfigHandle config, CorpseStore store, BackupStore backupStore) {
 		this.config = config;
 		this.store = store;
-		this.backups = new CorpseBackups(config, backupStore, store);
+		this.restoreQueue = new RestoreQueue(store.raw());
+		this.backups = new CorpseBackups(config, backupStore, store, restoreQueue);
 	}
 
 	public CorpseStore store() {
@@ -115,6 +120,10 @@ public final class CorpseManager {
 
 	public CorpseBackups backups() {
 		return backups;
+	}
+
+	public RestoreQueue restoreQueue() {
+		return restoreQueue;
 	}
 
 	// ---------------------------------------------------------------- death
@@ -145,32 +154,48 @@ public final class CorpseManager {
 						player.getGameProfile().name(), e);
 			}
 		}
-		if (items.isEmpty()) {
+		boolean xpEnabled = config.get(CorpseSettings.XP_ENABLED);
+		int xpLevel = xpEnabled ? Math.max(0, player.experienceLevel) : 0;
+		float xpProgress = xpEnabled ? Math.max(0.0f, Math.min(1.0f, player.experienceProgress)) : 0.0f;
+		int xpTotal = xpEnabled ? Math.max(0, player.totalExperience) : 0;
+		boolean hasXp = xpLevel > 0 || xpProgress > 0.0f || xpTotal > 0;
+		if (items.isEmpty() && !hasXp) {
 			return false;
 		}
 		ServerLevel level = player.level();
 		boolean remote = CorpseEntities.overVoid(level, player.getX(), player.getY(), player.getZ());
 		CorpseRecord pending = CorpseRecord.pending(store.newId(), player.getUUID(), player.getGameProfile().name(),
 				System.currentTimeMillis(), level.dimension().identifier().toString(), player.getX(), player.getY(), player.getZ(),
-				player.getYRot(), remote, items, CorpseEntities.skinOf(player));
+				player.getYRot(), remote, items, CorpseEntities.skinOf(player), xpLevel, xpProgress, xpTotal);
 
-		// 1. The corpse with the items, on disk.
+		// 1. The corpse with the items and experience, on disk.
 		try {
 			store.saveNow(pending);
 		} catch (IOException e) {
 			MejtaCorpse.log().error("Could not save {}'s corpse; their items drop instead", player.getGameProfile().name(), e);
 			return false;
 		}
-		// 2. The items out of the inventory, and the player's save without them.
+		// 2. The items out of the inventory, experience cleared, and the player's save without them.
 		Map<Integer, ItemStack> removed = new HashMap<>();
 		for (int slot : items.keySet()) {
 			removed.put(slot, inventory.getItem(slot));
 			inventory.setItem(slot, ItemStack.EMPTY);
 		}
+		int oldLevel = player.experienceLevel;
+		float oldProgress = player.experienceProgress;
+		int oldTotal = player.totalExperience;
+		if (hasXp) {
+			player.experienceLevel = 0;
+			player.experienceProgress = 0.0f;
+			player.totalExperience = 0;
+		}
 		try {
 			saver.save(player);
 		} catch (RuntimeException e) {
 			removed.forEach(inventory::setItem);
+			player.experienceLevel = oldLevel;
+			player.experienceProgress = oldProgress;
+			player.totalExperience = oldTotal;
 			store.delete(pending.id());
 			MejtaCorpse.log().error("Could not save {} after moving their items; the items drop instead", player.getGameProfile().name(), e);
 			return false;
@@ -220,18 +245,104 @@ public final class CorpseManager {
 			if (corpse.state() != CorpseRecord.State.PENDING) {
 				continue;
 			}
-			boolean stillHeld = corpse.items().entrySet().stream().allMatch(e -> e.getKey() < inventory.getContainerSize()
+			boolean itemsHeld = corpse.items().entrySet().stream().allMatch(e -> e.getKey() < inventory.getContainerSize()
 					&& ItemJson.matches(registries, inventory.getItem(e.getKey()), e.getValue()));
+			boolean xpHeld = !corpse.hasXp() || (player.experienceLevel == corpse.xpLevel()
+					&& Math.abs(player.experienceProgress - corpse.xpProgress()) < 1e-4f
+					&& player.totalExperience == corpse.xpTotal());
+			boolean stillHeld = itemsHeld && xpHeld;
 			if (stillHeld) {
 				store.delete(corpse.id());
-				MejtaCorpse.log().info("Discarded unfinished corpse {}: {} still has its items (their death was not saved)", corpse.id(),
-						corpse.ownerName());
+				MejtaCorpse.log().info("Discarded unfinished corpse {}: {} still has its items and experience (their death was not saved)",
+						corpse.id(), corpse.ownerName());
 			} else {
 				activate(player.level().getServer(), corpse);
 				MejtaCorpse.log().info("Completed corpse {} of {}", corpse.id(), corpse.ownerName());
 			}
 		}
+		deliverQueued(player);
 		backups.pruneOld(player.getUUID());
+	}
+
+	/** Delivers offline backup restores and queued corpse experience once the player is online. */
+	public void deliverQueued(ServerPlayer player) {
+		for (PendingRestore pending : restoreQueue.ofOwner(player.getUUID())) {
+			if (pending.delivered()) {
+				restoreQueue.delete(pending);
+				continue;
+			}
+			try {
+				restoreQueue.saveNow(pending.withDelivered(true));
+			} catch (IOException e) {
+				MejtaCorpse.log().error("Could not mark queued restore {} of {} as delivered; trying again next join", pending.id(),
+						pending.ownerName(), e);
+				continue;
+			}
+			int stacks = 0;
+			int dropped = 0;
+			if (pending.hasItems()) {
+				Map<Integer, ItemStack> decoded = new TreeMap<>();
+				for (Map.Entry<Integer, JsonElement> e : pending.items().entrySet()) {
+					ItemJson.decode(player.level().getServer().registryAccess(), e.getValue()).filter(s -> !s.isEmpty())
+							.ifPresent(s -> decoded.put(e.getKey(), s));
+				}
+				stacks = decoded.size();
+				dropped = CorpseBackups.give(player, decoded);
+			}
+			if (pending.hasXp()) {
+				CorpseXp.restore(player, pending.xpLevel(), pending.xpProgress(), pending.xpTotal());
+			}
+			try {
+				SAVE_PLAYER.save(player);
+			} catch (RuntimeException e) {
+				MejtaCorpse.log().warn("Could not save {} after delivering queued restore {}", pending.ownerName(), pending.id(), e);
+			}
+			restoreQueue.delete(pending);
+			if ("corpse_xp".equals(pending.source())) {
+				player.sendSystemMessage(Component.literal("Your experience from your corpse has been restored.").withStyle(ChatFormatting.GREEN));
+			} else {
+				player.sendSystemMessage(Component.literal("Staff restored " + stacks + " stack(s)"
+						+ (pending.hasXp() ? " and your experience" : "") + " from your death backup #" + pending.id()
+						+ (dropped > 0 ? "; " + dropped + " stack(s) did not fit and lie at your feet" : "") + ".")
+						.withStyle(ChatFormatting.GREEN));
+			}
+		}
+	}
+
+	/**
+	 * Restores a corpse's stored experience to its owner (online now, or queued for their next join) and
+	 * clears it from the stored corpse first so it can never be restored twice.
+	 */
+	private void returnCorpseXp(CorpseRecord corpse) {
+		CorpseRecord current = store.get(corpse.id()).orElse(corpse);
+		if (!current.hasXp()) {
+			return;
+		}
+		try {
+			store.saveNow(current.withoutXp());
+		} catch (IOException e) {
+			MejtaCorpse.log().error("Could not clear stored experience from corpse {}; it stays on the corpse", corpse.id(), e);
+			return;
+		}
+		MinecraftServer srv = server;
+		ServerPlayer owner = srv == null ? null : srv.getPlayerList().getPlayer(current.owner());
+		if (owner != null && !owner.isRemoved() && !owner.isDeadOrDying()) {
+			CorpseXp.restore(owner, current.xpLevel(), current.xpProgress(), current.xpTotal());
+			try {
+				SAVE_PLAYER.save(owner);
+			} catch (RuntimeException e) {
+				MejtaCorpse.log().warn("Could not save {} after restoring corpse experience", current.ownerName(), e);
+			}
+			owner.sendSystemMessage(Component.literal("Your experience from your corpse has been restored.").withStyle(ChatFormatting.GREEN));
+			return;
+		}
+		PendingRestore pending = new PendingRestore("xp-" + current.id(), current.owner(), current.ownerName(), current.createdMillis(),
+				"corpse_xp", Map.of(), current.xpLevel(), current.xpProgress(), current.xpTotal(), false);
+		try {
+			restoreQueue.saveNow(pending);
+		} catch (IOException e) {
+			MejtaCorpse.log().error("Could not queue corpse {} experience for {}; it was lost", current.id(), current.ownerName(), e);
+		}
 	}
 
 	// ---------------------------------------------------------------- opening
@@ -390,7 +501,9 @@ public final class CorpseManager {
 		}
 		live.remove(r.id());
 		if (lc.holdsNothing()) {
-			finish(r);
+			CorpseRecord latest = store.get(r.id()).orElse(r);
+			returnCorpseXp(latest);
+			finish(latest);
 		}
 	}
 
@@ -624,6 +737,31 @@ public final class CorpseManager {
 		return 1;
 	}
 
+	/** Shares a corpse's location as a clickable waypoint line, to one online player or everyone. */
+	public int shareWaypoint(ServerPlayer sender, CorpseRecord corpse, ServerPlayer target) {
+		MutableComponent line = Component.literal("[Corpse waypoint] ").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal(sender.getGameProfile().name() + " shared ").withStyle(ChatFormatting.GRAY))
+				.append(Component.literal(corpse.ownerName() + "'s corpse: ").withStyle(ChatFormatting.AQUA))
+				.append(CompassTracker.formatCoords(corpse, true))
+				.append(Component.literal(" ")).append(CompassTracker.coordsButton(corpse));
+		MinecraftServer srv = server;
+		if (srv == null) {
+			return 0;
+		}
+		if (target != null) {
+			target.sendSystemMessage(line);
+			sender.sendSystemMessage(Component.literal("Shared corpse waypoint with " + target.getGameProfile().name() + ".")
+					.withStyle(ChatFormatting.GREEN));
+			return 1;
+		}
+		int count = 0;
+		for (ServerPlayer online : srv.getPlayerList().getPlayers()) {
+			online.sendSystemMessage(line);
+			count++;
+		}
+		return count;
+	}
+
 	boolean hasClickableCoords(ServerPlayer player) {
 		return !config.get(CorpseSettings.DEATH_COORDS_REQUIRE_PERM)
 				|| MejtaCoreAPI.hasPermission(player, CorpsePermissions.DEATH_COORDS);
@@ -661,7 +799,8 @@ public final class CorpseManager {
 					level.get().addFreshEntity(new ItemEntity(level.get(), pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, stack));
 				}
 			}
-			finish(corpse);
+			returnCorpseXp(corpse);
+			finish(store.get(corpse.id()).orElse(corpse));
 			backups.record(corpse, DeathBackup.Kind.EXPIRED, "", stacks.stream().mapToInt(ItemStack::getCount).sum(), drop ? "dropped" : "deleted");
 			MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCorpse.ID, "corpse.expire")
 					.actor(AuditActor.system(MejtaCorpse.ID))
@@ -709,8 +848,8 @@ public final class CorpseManager {
 		int stacks = r.items().size();
 		MutableComponent line = Component.literal(justDied ? "Your items are in your corpse at " : "#" + r.id() + "  ").withStyle(ChatFormatting.GRAY)
 				.append(CompassTracker.formatCoords(r, clickableCoords))
-				.append(Component.literal(justDied ? "." : "  " + stacks + " stack(s), " + minutes(System.currentTimeMillis() - r.createdMillis()) + " ago")
-						.withStyle(ChatFormatting.GRAY));
+				.append(Component.literal(justDied ? "." : "  " + stacks + " stack(s)" + (r.hasXp() ? " + XP" : "") + ", "
+						+ minutes(System.currentTimeMillis() - r.createdMillis()) + " ago").withStyle(ChatFormatting.GRAY));
 		if (r.state() == CorpseRecord.State.PENDING) {
 			line.append(Component.literal(" (being prepared)").withStyle(ChatFormatting.DARK_GRAY));
 		} else {

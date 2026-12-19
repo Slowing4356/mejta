@@ -39,7 +39,12 @@ public record QuestDefinition(
 		int fallbackCount,
 		String rewardCrate,
 		int rewardAmount,
-		QuestDifficulty difficulty) {
+		QuestDifficulty difficulty,
+		String requires,
+		String finaleRewardLabel,
+		String finaleRewardCommand,
+		String finaleRewardCrate,
+		int finaleRewardAmount) {
 
 	public static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_.-]{0,63}");
 
@@ -57,7 +62,7 @@ public record QuestDefinition(
 			String fallbackItem,
 			int fallbackCount) {
 		this(id, title, description, cycle, type, targets, required, icon, rewardLabel,
-				rewardCommand, fallbackItem, fallbackCount, "", 1, null);
+				rewardCommand, fallbackItem, fallbackCount, "", 1, null, "", "", "", "", 1);
 	}
 
 	public QuestDefinition(
@@ -76,7 +81,27 @@ public record QuestDefinition(
 			String rewardCrate,
 			int rewardAmount) {
 		this(id, title, description, cycle, type, targets, required, icon, rewardLabel,
-				rewardCommand, fallbackItem, fallbackCount, rewardCrate, rewardAmount, null);
+				rewardCommand, fallbackItem, fallbackCount, rewardCrate, rewardAmount, null, "", "", "", "", 1);
+	}
+
+	public QuestDefinition(
+			String id,
+			String title,
+			String description,
+			QuestCycle cycle,
+			QuestType type,
+			List<String> targets,
+			int required,
+			String icon,
+			String rewardLabel,
+			String rewardCommand,
+			String fallbackItem,
+			int fallbackCount,
+			String rewardCrate,
+			int rewardAmount,
+			QuestDifficulty difficulty) {
+		this(id, title, description, cycle, type, targets, required, icon, rewardLabel,
+				rewardCommand, fallbackItem, fallbackCount, rewardCrate, rewardAmount, difficulty, "", "", "", "", 1);
 	}
 
 	public QuestDefinition {
@@ -109,6 +134,43 @@ public record QuestDefinition(
 		rewardCrate = rewardCrate == null ? "" : rewardCrate.trim().toLowerCase(Locale.ROOT);
 		rewardAmount = Math.max(1, Math.min(rewardAmount, 64));
 		difficulty = difficulty == null ? QuestDifficulty.infer(cycle, type, required) : difficulty;
+		requires = requires == null ? "" : requires.trim().toLowerCase(Locale.ROOT);
+		if (!requires.isEmpty() && !ID_PATTERN.matcher(requires).matches()) {
+			throw new IllegalArgumentException("Invalid prerequisite id: " + requires);
+		}
+		finaleRewardCommand = stripLeadingSlash(finaleRewardCommand == null ? "" : finaleRewardCommand);
+		finaleRewardCrate = finaleRewardCrate == null ? "" : finaleRewardCrate.trim().toLowerCase(Locale.ROOT);
+		finaleRewardAmount = Math.max(1, Math.min(finaleRewardAmount, 64));
+		boolean hasFinale = !finaleRewardCommand.isEmpty() || !finaleRewardCrate.isEmpty();
+		finaleRewardLabel = finaleRewardLabel == null || finaleRewardLabel.isBlank()
+				? (hasFinale ? "Finale Reward" : "") : finaleRewardLabel.trim();
+	}
+
+	public boolean hasRequires() {
+		return !requires.isEmpty();
+	}
+
+	public boolean hasFinaleReward() {
+		return !finaleRewardCommand.isEmpty() || !finaleRewardCrate.isEmpty();
+	}
+
+	public boolean hasFinaleRewardCrate() {
+		return !finaleRewardCrate.isEmpty();
+	}
+
+	/** Formats a chain finale command for {@code playerName}; a crate amount wins over the command. */
+	public String formatFinaleCommand(String playerName, String playerUuid) {
+		if (hasFinaleRewardCrate()) {
+			return "crates give " + playerName + " " + finaleRewardCrate + " " + finaleRewardAmount;
+		}
+		if (finaleRewardCommand.isEmpty()) {
+			return "";
+		}
+		return stripLeadingSlash(finaleRewardCommand
+				.replace("{player}", playerName)
+				.replace("{uuid}", playerUuid)
+				.replace("{quest}", id)
+				.replace("{title}", title));
 	}
 
 	/** Whether a registry ID (e.g. {@code regions_unexplored:redwoods} or {@code farmersdelight:beef_stew}) matches this quest. */
@@ -214,6 +276,21 @@ public record QuestDefinition(
 			obj.addProperty("fallback_item", fallbackItem);
 			obj.addProperty("fallback_count", fallbackCount);
 		}
+		if (hasRequires()) {
+			obj.addProperty("requires", requires);
+		}
+		if (hasFinaleReward()) {
+			if (!finaleRewardLabel.isEmpty()) {
+				obj.addProperty("finale_reward_label", finaleRewardLabel);
+			}
+			if (hasFinaleRewardCrate()) {
+				obj.addProperty("finale_reward_crate", finaleRewardCrate);
+				obj.addProperty("finale_reward_amount", finaleRewardAmount);
+			}
+			if (!finaleRewardCommand.isEmpty()) {
+				obj.addProperty("finale_reward_command", finaleRewardCommand);
+			}
+		}
 		return obj;
 	}
 
@@ -252,9 +329,15 @@ public record QuestDefinition(
 					? obj.get("reward_amount").getAsInt() : 1;
 			QuestDifficulty difficulty = QuestDifficulty.parse(str(obj, "difficulty"))
 					.orElseGet(() -> QuestDifficulty.infer(cycle.get(), type.get(), required));
+			String requires = str(obj, "requires");
+			String finaleLabel = str(obj, "finale_reward_label");
+			String finaleCommand = str(obj, "finale_reward_command");
+			String finaleCrate = str(obj, "finale_reward_crate");
+			int finaleAmount = obj.has("finale_reward_amount") && obj.get("finale_reward_amount").isJsonPrimitive()
+					? obj.get("finale_reward_amount").getAsInt() : 1;
 			return Optional.of(new QuestDefinition(id, title, description, cycle.get(), type.get(),
 					targets, required, icon, rewardLabel, rewardCommand, fallbackItem, fallbackCount,
-					rewardCrate, rewardAmount, difficulty));
+					rewardCrate, rewardAmount, difficulty, requires, finaleLabel, finaleCommand, finaleCrate, finaleAmount));
 		} catch (RuntimeException e) {
 			return Optional.empty();
 		}
@@ -332,11 +415,24 @@ public record QuestDefinition(
 			case CRAFT_OR_COOK -> "minecraft:cooked_beef";
 			case MOB_KILL -> "minecraft:iron_sword";
 			case FISH_CAUGHT -> "minecraft:fishing_rod";
+			case SMELTING -> "minecraft:furnace";
+			case BLOCK_PLACE -> "minecraft:bricks";
+			case BREED_TAME -> "minecraft:wheat";
+			case VILLAGER_TRADE -> "minecraft:emerald";
+			case ENCHANT_BREW -> "minecraft:brewing_stand";
+			case TRAVEL_DISTANCE -> "minecraft:compass";
+			case BOSS_KILL -> "minecraft:dragon_head";
+			case CRATE_OPEN -> "minecraft:chest";
+			case MARKET_SALE -> "minecraft:gold_ingot";
 		};
 	}
 
 	private static String defaultRewardLabel(QuestCycle cycle) {
-		return cycle == QuestCycle.DAILY ? "1x Daily Crate Key" : "1x Weekly Crate Key";
+		return switch (cycle) {
+			case DAILY -> "1x Daily Crate Key";
+			case WEEKLY -> "1x Weekly Crate Key";
+			case CHAIN -> "1x Chain Reward";
+		};
 	}
 
 	private static String str(JsonObject obj, String key) {

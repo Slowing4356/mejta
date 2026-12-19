@@ -84,6 +84,7 @@ public final class MejtaCorpse implements MejtaAddon {
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> manager.tick(server));
 		ServerPlayerEvents.JOIN.register(player -> manager.onJoin(player));
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> manager.deliverQueued(newPlayer));
 		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> manager.onEntityLoad(entity));
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> manager.onEntityUnload(entity));
 		// Register before DEFAULT_PHASE so pickup mods like CarryOn cannot intercept corpse interactions.

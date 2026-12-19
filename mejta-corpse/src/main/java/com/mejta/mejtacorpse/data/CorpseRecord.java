@@ -19,9 +19,13 @@ import com.google.gson.JsonObject;
  * @param body       UUID of the lying mannequin, if spawned
  * @param hitbox     UUID of the interaction entity that receives clicks, if spawned
  * @param skin       the owner's signed skin texture at death ({@code value} and {@code signature}), if any
+ * @param xpLevel    the owner's experience level at death
+ * @param xpProgress progress towards the next level at death (0..1)
+ * @param xpTotal    the owner's total experience at death
  */
 public record CorpseRecord(String id, UUID owner, String ownerName, long createdMillis, State state, String dimension, double x,
-		double y, double z, float yaw, boolean remote, Map<Integer, JsonElement> items, UUID body, UUID hitbox, Skin skin) {
+		double y, double z, float yaw, boolean remote, Map<Integer, JsonElement> items, UUID body, UUID hitbox, Skin skin,
+		int xpLevel, float xpProgress, int xpTotal) {
 	/** A skin texture property, as the game's login server signed it. */
 	public record Skin(String value, String signature) {
 	}
@@ -33,27 +37,59 @@ public record CorpseRecord(String id, UUID owner, String ownerName, long created
 
 	public CorpseRecord {
 		items = Collections.unmodifiableMap(new TreeMap<>(items));
+		xpLevel = Math.max(0, xpLevel);
+		xpProgress = Math.max(0.0f, Math.min(1.0f, xpProgress));
+		xpTotal = Math.max(0, xpTotal);
+	}
+
+	/** Backwards-compatible constructor without stored experience. */
+	public CorpseRecord(String id, UUID owner, String ownerName, long createdMillis, State state, String dimension, double x, double y,
+			double z, float yaw, boolean remote, Map<Integer, JsonElement> items, UUID body, UUID hitbox, Skin skin) {
+		this(id, owner, ownerName, createdMillis, state, dimension, x, y, z, yaw, remote, items, body, hitbox, skin, 0, 0.0f, 0);
 	}
 
 	public static CorpseRecord pending(String id, UUID owner, String ownerName, long createdMillis, String dimension, double x, double y,
 			double z, float yaw, boolean remote, Map<Integer, JsonElement> items, Skin skin) {
-		return new CorpseRecord(id, owner, ownerName, createdMillis, State.PENDING, dimension, x, y, z, yaw, remote, items, null, null, skin);
+		return pending(id, owner, ownerName, createdMillis, dimension, x, y, z, yaw, remote, items, skin, 0, 0.0f, 0);
+	}
+
+	public static CorpseRecord pending(String id, UUID owner, String ownerName, long createdMillis, String dimension, double x, double y,
+			double z, float yaw, boolean remote, Map<Integer, JsonElement> items, Skin skin, int xpLevel, float xpProgress, int xpTotal) {
+		return new CorpseRecord(id, owner, ownerName, createdMillis, State.PENDING, dimension, x, y, z, yaw, remote, items, null, null, skin,
+				xpLevel, xpProgress, xpTotal);
 	}
 
 	public CorpseRecord withState(State newState) {
-		return new CorpseRecord(id, owner, ownerName, createdMillis, newState, dimension, x, y, z, yaw, remote, items, body, hitbox, skin);
+		return new CorpseRecord(id, owner, ownerName, createdMillis, newState, dimension, x, y, z, yaw, remote, items, body, hitbox, skin,
+				xpLevel, xpProgress, xpTotal);
 	}
 
 	public CorpseRecord withItems(Map<Integer, JsonElement> newItems) {
-		return new CorpseRecord(id, owner, ownerName, createdMillis, state, dimension, x, y, z, yaw, remote, newItems, body, hitbox, skin);
+		return new CorpseRecord(id, owner, ownerName, createdMillis, state, dimension, x, y, z, yaw, remote, newItems, body, hitbox, skin,
+				xpLevel, xpProgress, xpTotal);
 	}
 
 	public CorpseRecord withEntities(UUID newBody, UUID newHitbox) {
-		return new CorpseRecord(id, owner, ownerName, createdMillis, state, dimension, x, y, z, yaw, remote, items, newBody, newHitbox, skin);
+		return new CorpseRecord(id, owner, ownerName, createdMillis, state, dimension, x, y, z, yaw, remote, items, newBody, newHitbox, skin,
+				xpLevel, xpProgress, xpTotal);
 	}
 
+	public CorpseRecord withXp(int level, float progress, int total) {
+		return new CorpseRecord(id, owner, ownerName, createdMillis, state, dimension, x, y, z, yaw, remote, items, body, hitbox, skin,
+				level, progress, total);
+	}
+
+	public CorpseRecord withoutXp() {
+		return withXp(0, 0.0f, 0);
+	}
+
+	public boolean hasXp() {
+		return xpLevel > 0 || xpProgress > 0.0f || xpTotal > 0;
+	}
+
+	/** Whether the corpse holds neither items nor experience. */
 	public boolean isEmpty() {
-		return items.isEmpty();
+		return items.isEmpty() && !hasXp();
 	}
 
 	/** Whether {@code entity} is one of this corpse's two entities. */
@@ -78,6 +114,11 @@ public record CorpseRecord(String id, UUID owner, String ownerName, long created
 		JsonObject list = new JsonObject();
 		items.forEach((slot, item) -> list.add(String.valueOf(slot), item.deepCopy()));
 		o.add("items", list);
+		if (hasXp()) {
+			o.addProperty("xp_level", xpLevel);
+			o.addProperty("xp_progress", xpProgress);
+			o.addProperty("xp_total", xpTotal);
+		}
 		if (body != null) {
 			o.addProperty("body", body.toString());
 		}
@@ -119,12 +160,15 @@ public record CorpseRecord(String id, UUID owner, String ownerName, long created
 					}
 				}
 			}
+			int xpLevel = o.has("xp_level") ? o.get("xp_level").getAsInt() : 0;
+			float xpProgress = o.has("xp_progress") ? o.get("xp_progress").getAsFloat() : 0.0f;
+			int xpTotal = o.has("xp_total") ? o.get("xp_total").getAsInt() : 0;
 			return Optional.of(new CorpseRecord(o.get("id").getAsString(), UUID.fromString(o.get("owner").getAsString()),
 					o.get("owner_name").getAsString(), o.get("created").getAsLong(), State.valueOf(o.get("state").getAsString()),
 					o.get("dimension").getAsString(), o.get("x").getAsDouble(), o.get("y").getAsDouble(), o.get("z").getAsDouble(),
 					o.has("yaw") ? o.get("yaw").getAsFloat() : 0, o.has("remote") && o.get("remote").getAsBoolean(), items,
 					o.has("body") ? UUID.fromString(o.get("body").getAsString()) : null,
-					o.has("hitbox") ? UUID.fromString(o.get("hitbox").getAsString()) : null, skin(o)));
+					o.has("hitbox") ? UUID.fromString(o.get("hitbox").getAsString()) : null, skin(o), xpLevel, xpProgress, xpTotal));
 		} catch (RuntimeException e) {
 			return Optional.empty();
 		}

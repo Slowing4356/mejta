@@ -1,5 +1,12 @@
 # MejtaEconomy changelog
 
+## 1.2.0
+
+- **Player trading (`/trade <player>`):** request/accept, `/trade offer [amount]`, `/trade clear`, `/trade confirm`, `/trade cancel`, `/trade status`. Both sides must confirm; offers stay in inventories until the swap, which writes an escrow marker on disk and saves both players before handing items over (dupe-safe; a crash can lose an unfinished swap but never duplicate).
+- **Mail (`/mail`):** offline messages with `/mail send <player> <message>`, `/mail read`, `/mail delete`, `/mail clear`; unread counts on join; capped by `mail.max_messages` and `mail.max_length`.
+- **Ignore (`/ignore`):** toggle/list ignored players; ignored players' chat is hidden through a new MejtaCore chat recipient filter, and their mail is refused.
+- New permissions `mejtaeconomy.trade`, `mejtaeconomy.mail`, `mejtaeconomy.ignore` and settings `mail.*`, `trade.*`, `ignore.enabled`.
+
 ## 1.1.0
 
 - **Balance menu for staff:** `/eco menu` lists every account (online players first, with their balance); click one to give or take 1, 10, 100, 1,000 or 10,000 with one click, set an exact amount, reset to 0 (shift-click) or see the history. `/eco menu <player>` opens a player directly, also one who never joined. Needs `mejtaeconomy.admin`; every change is audited and logged like `/eco give|take|set`.

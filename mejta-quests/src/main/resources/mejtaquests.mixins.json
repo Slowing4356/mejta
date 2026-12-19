@@ -1,0 +1,14 @@
+{
+	"required": true,
+	"package": "com.mejta.mejtaquests.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"BlockItemPlaceMixin",
+		"BrewingPotionSlotMixin",
+		"FurnaceResultSlotMixin",
+		"TamableAnimalMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

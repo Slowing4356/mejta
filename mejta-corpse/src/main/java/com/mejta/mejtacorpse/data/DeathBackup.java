@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
  * @param history what happened to the corpse and the backup, oldest first
  */
 public record DeathBackup(String id, UUID owner, String ownerName, long createdMillis, String dimension, double x, double y, double z,
-		Map<Integer, JsonElement> items, List<Event> history) {
+		Map<Integer, JsonElement> items, List<Event> history, int xpLevel, float xpProgress, int xpTotal) {
 	public enum Kind {
 		/** The owner took items from the corpse. */
 		TAKEN_BY_OWNER,
@@ -48,18 +48,31 @@ public record DeathBackup(String id, UUID owner, String ownerName, long createdM
 	public DeathBackup {
 		items = Collections.unmodifiableMap(new TreeMap<>(items));
 		history = List.copyOf(history);
+		xpLevel = Math.max(0, xpLevel);
+		xpProgress = Math.max(0.0f, Math.min(1.0f, xpProgress));
+		xpTotal = Math.max(0, xpTotal);
+	}
+
+	/** Backwards-compatible constructor without stored experience. */
+	public DeathBackup(String id, UUID owner, String ownerName, long createdMillis, String dimension, double x, double y, double z,
+			Map<Integer, JsonElement> items, List<Event> history) {
+		this(id, owner, ownerName, createdMillis, dimension, x, y, z, items, history, 0, 0.0f, 0);
 	}
 
 	/** The backup of a corpse that has just become active. */
 	public static DeathBackup of(CorpseRecord corpse) {
 		return new DeathBackup(corpse.id(), corpse.owner(), corpse.ownerName(), corpse.createdMillis(), corpse.dimension(), corpse.x(),
-				corpse.y(), corpse.z(), corpse.items(), List.of());
+				corpse.y(), corpse.z(), corpse.items(), List.of(), corpse.xpLevel(), corpse.xpProgress(), corpse.xpTotal());
 	}
 
 	public DeathBackup withEvent(Event event) {
 		List<Event> more = new ArrayList<>(history);
 		more.add(event);
-		return new DeathBackup(id, owner, ownerName, createdMillis, dimension, x, y, z, items, more);
+		return new DeathBackup(id, owner, ownerName, createdMillis, dimension, x, y, z, items, more, xpLevel, xpProgress, xpTotal);
+	}
+
+	public boolean hasXp() {
+		return xpLevel > 0 || xpProgress > 0.0f || xpTotal > 0;
 	}
 
 	/** The restore, if this backup was restored. */
@@ -86,6 +99,11 @@ public record DeathBackup(String id, UUID owner, String ownerName, long createdM
 		JsonObject list = new JsonObject();
 		items.forEach((slot, item) -> list.add(String.valueOf(slot), item.deepCopy()));
 		o.add("items", list);
+		if (hasXp()) {
+			o.addProperty("xp_level", xpLevel);
+			o.addProperty("xp_progress", xpProgress);
+			o.addProperty("xp_total", xpTotal);
+		}
 		JsonArray events = new JsonArray();
 		for (Event e : history) {
 			JsonObject j = new JsonObject();
@@ -129,9 +147,13 @@ public record DeathBackup(String id, UUID owner, String ownerName, long createdM
 					}
 				}
 			}
+			int xpLevel = o.has("xp_level") ? o.get("xp_level").getAsInt() : 0;
+			float xpProgress = o.has("xp_progress") ? o.get("xp_progress").getAsFloat() : 0.0f;
+			int xpTotal = o.has("xp_total") ? o.get("xp_total").getAsInt() : 0;
 			return Optional.of(new DeathBackup(o.get("id").getAsString(), UUID.fromString(o.get("owner").getAsString()),
 					o.get("owner_name").getAsString(), o.get("created").getAsLong(), o.get("dimension").getAsString(),
-					o.get("x").getAsDouble(), o.get("y").getAsDouble(), o.get("z").getAsDouble(), items, history));
+					o.get("x").getAsDouble(), o.get("y").getAsDouble(), o.get("z").getAsDouble(), items, history,
+					xpLevel, xpProgress, xpTotal));
 		} catch (RuntimeException e) {
 			return Optional.empty();
 		}

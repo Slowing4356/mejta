@@ -28,7 +28,7 @@ Put `mejtamarket-1.2.0.jar` next to `mejtacore-1.10.0.jar`, `mejtaeconomy-1.0.0.
 | `/ah orders` | `mejtamarket.use` | Buy orders you can sell into |
 | `/ah collect` | `mejtamarket.use` | Your collection box |
 | `/ah listings` | `mejtamarket.use` | Your listings |
-| `/ah markprice [item]` (aliases `/ah marktprice`, `/ah price`) | `mejtamarket.use` | Any item's markprice, trend, base price, bot buy/sell range and last player trades. Holding an item, leave out its name; else type an ID such as `diamond_ore` |
+| `/ah markprice [item] [amount]` | `mejtamarket.use` | Any item's markprice, trend, base price, bot buy/sell range and last player trades, with totals for `amount` (e.g. `64` or `64x`). Holding an item, leave out its name (uses the held stack size); else type an ID such as `diamond_ore` (defaults to the item's max stack size) |
 | `/ah help` | `mejtamarket.use` | Lists these commands |
 
 Prices accept what the economy reads: `50`, `12.5`, `2k`.

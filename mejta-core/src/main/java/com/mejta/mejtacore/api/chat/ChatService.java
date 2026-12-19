@@ -15,6 +15,16 @@ import net.minecraft.server.level.ServerPlayer;
  * @since API version 9
  */
 public interface ChatService {
+	/** Decides whether a chat recipient should see a player's message (e.g. an /ignore filter). */
+	@FunctionalInterface
+	interface ChatRecipientFilter {
+		boolean canReceive(ServerPlayer sender, ServerPlayer recipient);
+	}
+
+	/** Adds a recipient filter consulted for every player chat message. */
+	default void addChatRecipientFilter(ChatRecipientFilter filter) {
+	}
+
 	/** Formats {@code text} with the formatting features permitted for {@code player}. */
 	MutableComponent formatForPlayer(ServerPlayer player, String text);
 

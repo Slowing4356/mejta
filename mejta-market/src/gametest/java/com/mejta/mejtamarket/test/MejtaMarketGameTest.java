@@ -12,6 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -42,7 +43,7 @@ public class MejtaMarketGameTest {
 	private static final UUID BUYER = UUID.fromString("00000000-0000-4000-8000-00000000a002");
 
 	@GameTest(maxTicks = 20)
-	public void market(GameTestHelper helper) {
+	public void market(GameTestHelper helper) throws Exception {
 		ServerLevel level = helper.getLevel();
 		MarketService market = MejtaMarket.market();
 		market.setSaver(p -> {
@@ -69,6 +70,22 @@ public class MejtaMarketGameTest {
 		TestEconomy.BALANCES.put(SELLER, 0L);
 		TestEconomy.BALANCES.put(BUYER, 100_000L);
 		helper.assertTrue(market.closedReason().isEmpty(), Component.literal("market open with the test economy"));
+
+		MinecraftServer server = level.getServer();
+		helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild("ah").getChild("markprice") != null,
+				Component.literal("/ah markprice is registered"));
+		helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild("ah").getChild("marktprice") == null,
+				Component.literal("/ah marktprice alias is removed"));
+		helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild("ah").getChild("price") == null,
+				Component.literal("/ah price alias is removed"));
+		var sellerSource = seller.createCommandSourceStack()
+				.withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS);
+		helper.assertValueEqual(server.getCommands().getDispatcher().execute("ah markprice diamond_ore 64x", sellerSource), 1,
+				Component.literal("/ah markprice item amount works"));
+		helper.assertValueEqual(server.getCommands().getDispatcher().execute("ah markprice 64x diamond_ore", sellerSource), 1,
+				Component.literal("/ah markprice amount item works"));
+		helper.assertValueEqual(server.getCommands().getDispatcher().execute("ah markprice diamond_ore", sellerSource), 1,
+				Component.literal("/ah markprice item defaults to a stack amount"));
 
 		// Default opt-in is ON (v2.1.0+) and fees/bot defaults match v2.1.0
 		helper.assertTrue(market.allowBotTrades(UUID.randomUUID()), Component.literal("new player opt-in defaults to true"));

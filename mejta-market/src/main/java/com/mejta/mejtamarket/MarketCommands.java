@@ -146,13 +146,11 @@ public final class MarketCommands {
 										.executes(c -> order(c, market, null))
 										.then(Commands.argument("item", StringArgumentType.greedyString()).suggests(MarketCommands::suggestItems)
 												.executes(c -> order(c, market, StringArgumentType.getString(c, "item")))))))
-				.then(markPriceNode("markprice", market))
-				.then(markPriceNode("marktprice", market))
-				.then(markPriceNode("price", market));
+				.then(markPriceNode(market));
 	}
 
-	private static LiteralArgumentBuilder<CommandSourceStack> markPriceNode(String literal, MarketService market) {
-		return Commands.literal(literal)
+	private static LiteralArgumentBuilder<CommandSourceStack> markPriceNode(MarketService market) {
+		return Commands.literal("markprice")
 				.executes(c -> markPrice(c.getSource().getPlayerOrException(), market, null))
 				.then(Commands.argument("item", StringArgumentType.greedyString()).suggests(MarketCommands::suggestItems)
 						.executes(c -> markPrice(c.getSource().getPlayerOrException(), market, StringArgumentType.getString(c, "item"))));
@@ -220,7 +218,7 @@ public final class MarketCommands {
 				{"/ah bot <on|off>", "toggle bot purchases and order delivery"},
 				{"/ah collect", "your collection box"},
 				{"/ah listings", "your listings"},
-				{"/ah markprice [item]", "markprice, trend and bot range of any item (holding one, leave out the item)"}}) {
+				{"/ah markprice [item] [amount]", "markprice, trend and bot range of any item, with totals for [amount] (e.g. 64 or 64x; holding one, leave out the item)"}}) {
 			player.sendSystemMessage(Msg.suggest(line[0], line[0].replaceAll(" [<\\[].*", " "), ChatFormatting.AQUA)
 					.append(Msg.info(" " + line[1])));
 		}
@@ -271,10 +269,87 @@ public final class MarketCommands {
 		return s.isEmpty() ? Optional.empty() : Optional.of(s.getItem());
 	}
 
-	private static int markPrice(ServerPlayer player, MarketService market, String itemText) {
-		Optional<Item> item = itemText == null ? held(player) : MarketItems.byId(itemText);
+	private record MarkPriceQuery(Optional<Item> item, int amount, String error) {
+	}
+
+	private static MarkPriceQuery parseMarkPriceQuery(ServerPlayer player, String raw) {
+		if (raw == null) {
+			Optional<Item> heldItem = held(player);
+			if (heldItem.isEmpty()) {
+				return new MarkPriceQuery(Optional.empty(), 0, "Hold an item, or name it: /ah markprice <item> [amount]");
+			}
+			return new MarkPriceQuery(heldItem, Math.max(1, player.getMainHandItem().getCount()), null);
+		}
+		Optional<Item> direct = MarketItems.byId(raw);
+		if (direct.isPresent()) {
+			return new MarkPriceQuery(direct, Math.max(1, new ItemStack(direct.get()).getMaxStackSize()), null);
+		}
+		int amount = 0;
+		List<String> nameTokens = new ArrayList<>();
+		for (String token : raw.trim().split("\\s+")) {
+			if (token.isEmpty()) {
+				continue;
+			}
+			String clean = token.toLowerCase(Locale.ROOT);
+			boolean xPrefix = clean.startsWith("x") || clean.startsWith("×");
+			boolean xSuffix = clean.endsWith("x") || clean.endsWith("×");
+			String digits = xPrefix ? clean.substring(1) : clean;
+			if (xSuffix && !digits.isEmpty()) {
+				digits = digits.substring(0, digits.length() - 1);
+			}
+			if ((xPrefix || xSuffix) && digits.isEmpty()) {
+				return new MarkPriceQuery(Optional.empty(), 0, "Use an amount like 64 or 64x.");
+			}
+			if (!digits.isEmpty() && digits.chars().allMatch(Character::isDigit)) {
+				long parsed;
+				try {
+					parsed = Long.parseLong(digits);
+				} catch (NumberFormatException e) {
+					return new MarkPriceQuery(Optional.empty(), 0, "Use an amount like 64 or 64x.");
+				}
+				if (parsed < 1 || parsed > 1_000_000L) {
+					return new MarkPriceQuery(Optional.empty(), 0, "Amount must be between 1 and 1,000,000.");
+				}
+				amount = (int) parsed;
+				continue;
+			}
+			nameTokens.add(token);
+		}
+		String itemName = String.join(" ", nameTokens);
+		Optional<Item> item = itemName.isEmpty() ? held(player) : MarketItems.byId(itemName);
 		if (item.isEmpty()) {
-			player.sendSystemMessage(Msg.error(itemText == null ? "Hold an item, or name it: /ah markprice <item>" : "There is no item called " + itemText + "."));
+			return new MarkPriceQuery(Optional.empty(), 0, itemName.isEmpty()
+					? "Hold an item, or name it: /ah markprice <item> [amount]"
+					: "There is no item called " + itemName + ".");
+		}
+		if (amount == 0) {
+			amount = itemName.isEmpty() ? Math.max(1, player.getMainHandItem().getCount())
+					: Math.max(1, new ItemStack(item.get()).getMaxStackSize());
+		}
+		return new MarkPriceQuery(item, amount, null);
+	}
+
+	private static long total(long unit, int amount) {
+		if (unit <= 0 || amount <= 0) {
+			return 0;
+		}
+		try {
+			return Math.multiplyExact(unit, (long) amount);
+		} catch (ArithmeticException e) {
+			return Long.MAX_VALUE;
+		}
+	}
+
+	private static int markPrice(ServerPlayer player, MarketService market, String itemText) {
+		MarkPriceQuery query = parseMarkPriceQuery(player, itemText);
+		if (query.error() != null) {
+			player.sendSystemMessage(Msg.error(query.error()));
+			return 0;
+		}
+		Optional<Item> item = query.item();
+		int amount = query.amount();
+		if (item.isEmpty()) {
+			player.sendSystemMessage(Msg.error("Hold an item, or name it: /ah markprice <item> [amount]"));
 			return 0;
 		}
 		if (!MejtaCoreAPI.economy().isAvailable()) {
@@ -303,6 +378,9 @@ public final class MarketCommands {
 		}
 		MutableComponent head = Msg.highlight(name + ": ");
 		head.append(Msg.info("markprice " + MarketService.money(price) + " each"));
+		if (amount > 1) {
+			head.append(Msg.info(" (" + MarketService.money(total(price, amount)) + " for " + amount + "x)"));
+		}
 		if (!trend.isEmpty()) {
 			head.append(Msg.info(" (" + String.join(", ", trend) + ")"));
 		}
@@ -315,10 +393,14 @@ public final class MarketCommands {
 			long botBuy = BotPolicy.buyPrice(price, buyFactor);
 			long botSell = BotPolicy.sellPrice(price, buyFactor, sellFactor);
 			long maxOrder = BotPolicy.maxFairOrderPrice(price, market.config().get(MarketSettings.PRICE_MAX_FACTOR));
+			String amountText = amount > 1 ? " (" + MarketService.money(total(minBuy, amount)) + " - "
+					+ MarketService.money(total(botBuy, amount)) + " for " + amount + "x)" : "";
 			player.sendSystemMessage(Component.literal("Bot: would buy a listing priced " + MarketService.money(minBuy) + " - "
-					+ MarketService.money(botBuy) + " each").withStyle(ChatFormatting.GREEN));
+					+ MarketService.money(botBuy) + " each" + amountText).withStyle(ChatFormatting.GREEN));
+			String fillAmountText = amount > 1 ? " (" + MarketService.money(total(botSell, amount)) + " - "
+					+ MarketService.money(total(maxOrder, amount)) + " for " + amount + "x)" : "";
 			player.sendSystemMessage(Component.literal("Bot: would fill a buy order paying " + MarketService.money(botSell) + " - "
-					+ MarketService.money(maxOrder) + " each").withStyle(ChatFormatting.GOLD));
+					+ MarketService.money(maxOrder) + " each" + fillAmountText).withStyle(ChatFormatting.GOLD));
 		} else {
 			player.sendSystemMessage(Component.literal("Bot: won't trade - item is not on the bot's trade list (player trades still move its markprice).")
 					.withStyle(ChatFormatting.RED));

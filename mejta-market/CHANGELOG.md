@@ -1,5 +1,14 @@
 # MejtaMarket changelog
 
+## 2.2.1
+
+- `/ah markprice [item] [amount]` now shows markprice and bot buy/fill totals for the requested amount; accepts `64`, `64x` or `x64` in either order. Holding an item without arguments uses the held stack count, and typing an item defaults to its max stack size.
+- Removed the `/ah marktprice` and `/ah price` aliases; only `/ah markprice` remains.
+
+## 2.2.0
+
+- Markprices and heuristic base prices for every registered item, `/ah markprice`, price trends, bot buy/fill verdicts, volume-weighted price movement, and player-scaled bot cadence.
+
 ## 1.2.0
 
 Requires MejtaCore 1.10.0 or newer, below 2.0.0 (API version 8).

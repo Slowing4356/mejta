@@ -551,7 +551,7 @@ public final class MarketMenus {
 				.info(() -> MenuIcons.of(Items.BOOK, Component.literal("Markprice Guide").withStyle(ChatFormatting.AQUA),
 						MenuIcons.line("Bot buys listings in [0.5x ref, buyPrice]"),
 						MenuIcons.line("Bot fills orders in [sellPrice, maxFactor x ref]"),
-						MenuIcons.line("Use /ah markprice [item] for any item"),
+						MenuIcons.line("Use /ah markprice [item] [amount] for any item"),
 						MenuIcons.line("Toggle Bot Purchases & Delivery to opt in")))
 				.validWhile(MarketMenus::mayUse)
 				.open(player);

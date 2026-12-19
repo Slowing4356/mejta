@@ -71,6 +71,7 @@ public final class ChatManager implements ChatService {
 	}
 
 	private final Map<UUID, PlayerChatPrefs> cache = new ConcurrentHashMap<>();
+	private final java.util.List<ChatRecipientFilter> chatFilters = new java.util.concurrent.CopyOnWriteArrayList<>();
 	private volatile ConfigHandle config;
 	private volatile DataStore store;
 
@@ -84,6 +85,30 @@ public final class ChatManager implements ChatService {
 	public static void register(ConfigHandle coreConfig) {
 		INSTANCE.config = coreConfig;
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> INSTANCE.cache.clear());
+	}
+
+	@Override
+	public void addChatRecipientFilter(ChatRecipientFilter filter) {
+		if (filter != null) {
+			chatFilters.add(filter);
+		}
+	}
+
+	/** Whether {@code recipient} should see {@code sender}'s chat message. */
+	public boolean canDeliver(ServerPlayer sender, ServerPlayer recipient) {
+		if (sender == null || recipient == null) {
+			return true;
+		}
+		for (ChatRecipientFilter filter : chatFilters) {
+			try {
+				if (!filter.canReceive(sender, recipient)) {
+					return false;
+				}
+			} catch (RuntimeException e) {
+				Diagnostics.error(MejtaCore.MOD_ID, "Chat recipient filter failed", e);
+			}
+		}
+		return true;
 	}
 
 	public boolean isChatFormattingEnabled() {

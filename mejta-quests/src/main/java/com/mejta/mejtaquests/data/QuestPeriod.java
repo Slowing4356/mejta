@@ -35,6 +35,7 @@ public final class QuestPeriod {
 		return switch (cycle) {
 			case DAILY -> dailyKey(now);
 			case WEEKLY -> weeklyKey(now);
+			case CHAIN -> "chain";
 		};
 	}
 

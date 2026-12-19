@@ -44,6 +44,10 @@ public final class CorpseStore {
 		this.store = store;
 	}
 
+	public DataStore raw() {
+		return store;
+	}
+
 	/** Reads every record (server start). Damaged files are skipped and reported in the result. */
 	public List<String> load() {
 		clear();

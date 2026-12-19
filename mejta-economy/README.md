@@ -11,7 +11,7 @@ It is server-side only: players need no mod.
 
 | | |
 |---|---|
-| Version | 1.1.0 |
+| Version | 1.2.0 |
 | Minecraft | 26.1.2, Fabric Loader 0.19.5 or newer, Fabric API 0.155.3+26.1.2, Java 25 |
 | Requires | MejtaCore 1.8.0 or newer, below 2.0.0 (API version 6) |
 | Other libraries | None |
@@ -39,6 +39,9 @@ Only one economy addon can be active. If another one registered first, MejtaEcon
 | `/eco set <player> <amount>` | `mejtaeconomy.admin` | Set the balance (`0` allowed) |
 | `/eco reset <player>` | `mejtaeconomy.admin` | Set the balance to 0 |
 | `/eco status` | `mejtaeconomy.admin` | Accounts, money in circulation, decimals and limit |
+| `/trade <player>` | `mejtaeconomy.trade` | Sends a trade request; then `/trade offer [amount]` (hold the item), `/trade clear`, `/trade confirm` (both sides must confirm), `/trade cancel`, `/trade status`, `/trade accept <player>`, `/trade deny <player>` |
+| `/mail` | `mejtaeconomy.mail` | Your inbox; `/mail send <player> <message>`, `/mail read <id>`, `/mail delete <id>`, `/mail clear` — works for offline players and notifies them on join |
+| `/ignore [player]` | `mejtaeconomy.ignore` | Toggles ignoring a player (or `/ignore add|remove <player>`, `/ignore list`); hidden from your chat and blocked from mailing you |
 
 **Amounts** accept decimals and shortcuts: `25`, `12.50`, `2.5k` (2,500), `1m` (1,000,000). Staff changes are recorded in MejtaCore's audit log (`eco.give`, `eco.take`, `eco.set`) with the balance before and after.
 
@@ -56,6 +59,9 @@ Change their levels in `config/mejta/mejtacore.permissions.json`.
 | `mejtaeconomy.baltop` | everyone | `/baltop` |
 | `mejtaeconomy.history` | everyone | `/eco history` (own) |
 | `mejtaeconomy.admin` | admins (level 3) | `/eco menu`, `/eco give|take|set|reset|status`, anyone's history |
+| `mejtaeconomy.trade` | everyone | `/trade` |
+| `mejtaeconomy.mail` | everyone | `/mail` |
+| `mejtaeconomy.ignore` | everyone | `/ignore` |
 
 ## Settings
 
@@ -76,6 +82,11 @@ Change their levels in `config/mejta/mejtacore.permissions.json`.
 | `baltop.page_size` | 10 | Lines per `/baltop` page |
 | `notify.away_summary` | on | Tell players on joining what they received while offline |
 | `log.transactions` | on | Keep the transaction log (needed for `/eco history`) |
+| `mail.enabled` | on | Allow `/mail` |
+| `mail.max_messages` / `mail.max_length` | `100` / `256` | Mailbox size and message length limits |
+| `trade.enabled` | on | Allow `/trade` |
+| `trade.request_timeout_seconds` / `trade.session_timeout_minutes` | `60` / `10` | Trade request and open-trade timeouts |
+| `ignore.enabled` | on | Allow `/ignore` and hide ignored players' chat/mail |
 
 ## Data
 

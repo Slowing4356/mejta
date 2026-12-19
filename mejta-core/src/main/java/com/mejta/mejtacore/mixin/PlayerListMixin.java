@@ -19,6 +19,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.OutgoingChatMessage;
 import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.MinecraftServer;
@@ -89,7 +90,23 @@ public abstract class PlayerListMixin {
 			return;
 		}
 		Component formatted = ChatManager.get().formatChatMessage(sender, message.signedContent());
-		this.broadcastSystemMessage(formatted, false);
+		for (ServerPlayer recipient : this.players) {
+			if (ChatManager.get().canDeliver(sender, recipient)) {
+				recipient.sendSystemMessage(formatted, false);
+			}
+		}
 		ci.cancel();
+	}
+
+	@WrapOperation(method = "broadcastChatMessage(Lnet/minecraft/network/chat/PlayerChatMessage;Ljava/util/function/Predicate;Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/network/chat/ChatType$Bound;)V",
+			at = @At(value = "INVOKE",
+					target = "Lnet/minecraft/server/level/ServerPlayer;sendChatMessage(Lnet/minecraft/network/chat/OutgoingChatMessage;ZLnet/minecraft/network/chat/ChatType$Bound;)V"))
+	private void mejtacore$filterChatRecipients(ServerPlayer recipient, OutgoingChatMessage message, boolean filtered, ChatType.Bound bound,
+			Operation<Void> original, PlayerChatMessage originalMessage, Predicate<ServerPlayer> shouldFilter, ServerPlayer sender,
+			ChatType.Bound originalBound) {
+		if (sender != null && !ChatManager.get().canDeliver(sender, recipient)) {
+			return;
+		}
+		original.call(recipient, message, filtered, bound);
 	}
 }

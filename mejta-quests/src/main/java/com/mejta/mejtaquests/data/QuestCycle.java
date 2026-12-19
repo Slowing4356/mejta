@@ -6,7 +6,8 @@ import java.util.Optional;
 /** Reset cadence for a quest. */
 public enum QuestCycle {
 	DAILY("Daily"),
-	WEEKLY("Weekly");
+	WEEKLY("Weekly"),
+	CHAIN("Chain");
 
 	private final String displayName;
 

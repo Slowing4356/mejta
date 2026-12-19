@@ -32,7 +32,8 @@ public record PlayerQuestData(
 		String rerollDay,
 		int rerollsUsed,
 		List<String> rerolledIds,
-		int extraPoolOffset) {
+		int extraPoolOffset,
+		Map<String, QuestEntry> chain) {
 
 	public record QuestEntry(int progress, boolean claimed, Set<String> visited) {
 		public static final QuestEntry EMPTY = new QuestEntry(0, false, Set.of());
@@ -91,7 +92,23 @@ public record PlayerQuestData(
 			Map<String, QuestEntry> daily,
 			String weeklyPeriod,
 			Map<String, QuestEntry> weekly) {
-		this(name, dailyPeriod, daily, weeklyPeriod, weekly, 0, "", "", 0, List.of(), 0);
+		this(name, dailyPeriod, daily, weeklyPeriod, weekly, 0, "", "", 0, List.of(), 0, Map.of());
+	}
+
+	public PlayerQuestData(
+			String name,
+			String dailyPeriod,
+			Map<String, QuestEntry> daily,
+			String weeklyPeriod,
+			Map<String, QuestEntry> weekly,
+			int dailyStreak,
+			String lastCompletedDay,
+			String rerollDay,
+			int rerollsUsed,
+			List<String> rerolledIds,
+			int extraPoolOffset) {
+		this(name, dailyPeriod, daily, weeklyPeriod, weekly, dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds,
+				extraPoolOffset, Map.of());
 	}
 
 	public PlayerQuestData {
@@ -106,11 +123,18 @@ public record PlayerQuestData(
 		rerollsUsed = Math.max(0, rerollsUsed);
 		rerolledIds = rerolledIds == null || rerolledIds.isEmpty() ? List.of() : List.copyOf(rerolledIds);
 		extraPoolOffset = Math.max(0, extraPoolOffset);
+		chain = chain == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(chain));
 	}
 
 	public static PlayerQuestData empty(String name, String dailyPeriod, String weeklyPeriod) {
 		return new PlayerQuestData(name, dailyPeriod, Map.of(), weeklyPeriod, Map.of(),
-				0, "", dailyPeriod == null ? "" : dailyPeriod, 0, List.of(), 0);
+				0, "", dailyPeriod == null ? "" : dailyPeriod, 0, List.of(), 0, Map.of());
+	}
+
+	/** Whether the chain quest {@code questId} has been claimed by this player. */
+	public boolean chainClaimed(String questId) {
+		QuestEntry e = chain.get(questId);
+		return e != null && e.claimed();
 	}
 
 	/** Ensures daily and weekly maps match the current periods, resetting stale periods cleanly while preserving streak. */
@@ -133,7 +157,8 @@ public record PlayerQuestData(
 				currentDaily,
 				rerollMatch ? rerollsUsed : 0,
 				rerollMatch ? rerolledIds : List.of(),
-				rerollMatch ? extraPoolOffset : 0);
+				rerollMatch ? extraPoolOffset : 0,
+				chain);
 	}
 
 	public QuestEntry entry(QuestDefinition quest) {
@@ -202,7 +227,7 @@ public record PlayerQuestData(
 		return Optional.of(new PlayerQuestData(
 				name, dailyPeriod, daily, weeklyPeriod, weekly,
 				nextStreak, currentDailyDay,
-				rerollDay, rerollsUsed, rerolledIds, extraPoolOffset));
+				rerollDay, rerollsUsed, rerolledIds, extraPoolOffset, chain));
 	}
 
 	/** Active streak count for display (0 if neither today nor yesterday was completed). */
@@ -228,7 +253,7 @@ public record PlayerQuestData(
 		return new PlayerQuestData(
 				name, dailyPeriod, nextDaily, weeklyPeriod, weekly,
 				dailyStreak, lastCompletedDay,
-				day, nextUsed, nextRerolled, nextOffset);
+				day, nextUsed, nextRerolled, nextOffset, chain);
 	}
 
 	private static boolean isYesterday(String candidateDay, String today) {
@@ -245,17 +270,24 @@ public record PlayerQuestData(
 	}
 
 	private Map<String, QuestEntry> mapFor(QuestCycle cycle) {
-		return cycle == QuestCycle.DAILY ? daily : weekly;
+		return switch (cycle) {
+			case DAILY -> daily;
+			case WEEKLY -> weekly;
+			case CHAIN -> chain;
+		};
 	}
 
 	private PlayerQuestData withEntry(QuestCycle cycle, String questId, QuestEntry entry) {
 		Map<String, QuestEntry> copy = new LinkedHashMap<>(mapFor(cycle));
 		copy.put(questId, entry);
-		return cycle == QuestCycle.DAILY
-				? new PlayerQuestData(name, dailyPeriod, copy, weeklyPeriod, weekly,
-						dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset)
-				: new PlayerQuestData(name, dailyPeriod, daily, weeklyPeriod, copy,
-						dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset);
+		return switch (cycle) {
+			case DAILY -> new PlayerQuestData(name, dailyPeriod, copy, weeklyPeriod, weekly,
+					dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset, chain);
+			case WEEKLY -> new PlayerQuestData(name, dailyPeriod, daily, weeklyPeriod, copy,
+					dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset, chain);
+			case CHAIN -> new PlayerQuestData(name, dailyPeriod, daily, weeklyPeriod, weekly,
+					dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset, copy);
+		};
 	}
 
 	public JsonObject toJson() {
@@ -281,6 +313,9 @@ public record PlayerQuestData(
 			obj.add("rerolled_ids", arr);
 		}
 		obj.addProperty("extra_pool_offset", extraPoolOffset);
+		if (!chain.isEmpty()) {
+			obj.add("chain", encodeMap(chain));
+		}
 		return obj;
 	}
 
@@ -299,9 +334,10 @@ public record PlayerQuestData(
 		int rerollsUsed = intVal(obj, "rerolls_used", intVal(obj, "rerollsUsed", 0));
 		List<String> rerolledIds = decodeStringList(obj.has("rerolled_ids") ? obj.get("rerolled_ids") : obj.get("rerolledIds"));
 		int extraPoolOffset = intVal(obj, "extra_pool_offset", intVal(obj, "extraPoolOffset", rerolledIds.size()));
+		Map<String, QuestEntry> chain = decodeMap(obj.has("chain") && obj.get("chain").isJsonObject() ? obj.getAsJsonObject("chain") : null);
 		return new PlayerQuestData(
 				name, dailyPeriod, daily, weeklyPeriod, weekly,
-				dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset);
+				dailyStreak, lastCompletedDay, rerollDay, rerollsUsed, rerolledIds, extraPoolOffset, chain);
 	}
 
 	private static String str(JsonObject obj, String key, String fallback) {

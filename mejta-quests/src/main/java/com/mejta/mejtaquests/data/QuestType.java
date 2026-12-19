@@ -9,7 +9,16 @@ public enum QuestType {
 	BIOME_EXPLORE("Exploration"),
 	CRAFT_OR_COOK("Cooking & Crafting"),
 	MOB_KILL("Hunting"),
-	FISH_CAUGHT("Fishing");
+	FISH_CAUGHT("Fishing"),
+	SMELTING("Smelting"),
+	BLOCK_PLACE("Block Placing"),
+	BREED_TAME("Breeding & Taming"),
+	VILLAGER_TRADE("Villager Trading"),
+	ENCHANT_BREW("Enchanting & Brewing"),
+	TRAVEL_DISTANCE("Travel"),
+	BOSS_KILL("Boss Kills"),
+	CRATE_OPEN("Crate Openings"),
+	MARKET_SALE("Market Sales");
 
 	private final String displayName;
 

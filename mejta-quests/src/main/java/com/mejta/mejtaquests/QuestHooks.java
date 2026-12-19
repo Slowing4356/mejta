@@ -9,6 +9,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import com.mejta.mejtacore.api.MejtaCoreAPI;
+import com.mejta.mejtacore.api.notify.Notification;
+import com.mejta.mejtacore.api.notify.NotificationProvider;
 import com.mejta.mejtacore.api.server.Scheduler;
 
 /**
@@ -59,12 +61,13 @@ public final class QuestHooks {
 			}
 		});
 
+		MejtaCoreAPI.notifications().registerProvider(new QuestAuditBridge());
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			runningServer = server;
 			QuestService bootService = MejtaQuests.serviceOrNull();
 			if (bootService != null) {
 				bootService.validateCrates();
-				bootService.communityGoal().syncBossBar(server);
+				bootService.communityGoal().onServerStarted(server);
 			}
 			cancelSampler();
 			samplerTask = MejtaCoreAPI.scheduler().runEvery(SAMPLE_INTERVAL_TICKS, () -> {
@@ -72,6 +75,7 @@ public final class QuestHooks {
 				MinecraftServer s = runningServer;
 				if (service != null && s != null) {
 					service.sampleOnlinePlayers(s);
+					service.communityGoal().tick(s);
 				}
 			});
 		});
@@ -89,6 +93,68 @@ public final class QuestHooks {
 
 	public static MinecraftServer runningServer() {
 		return runningServer;
+	}
+
+	/**
+	 * Mirrors MejtaCrates crate openings and MejtaMarket sales from MejtaCore's audit notifications into
+	 * {@code CRATE_OPEN} and {@code MARKET_SALE} quests, without depending on either addon directly.
+	 */
+	private static final class QuestAuditBridge implements NotificationProvider {
+		@Override
+		public String id() {
+			return "mejtaquests-bridge";
+		}
+
+		@Override
+		public boolean accepts(Notification notification) {
+			if (notification == null || notification.fields() == null) {
+				return false;
+			}
+			String channel = notification.channel();
+			if (!"mejtacrates.audit".equals(channel) && !"mejtamarket.audit".equals(channel)) {
+				return false;
+			}
+			String outcome = notification.fields().get("outcome");
+			return outcome == null || "SUCCESS".equals(outcome);
+		}
+
+		@Override
+		public void deliver(Notification notification) {
+			MinecraftServer server = runningServer;
+			if (server == null) {
+				return;
+			}
+			server.execute(() -> {
+				QuestService service = MejtaQuests.serviceOrNull();
+				MinecraftServer current = runningServer;
+				if (service == null || current == null) {
+					return;
+				}
+				var fields = notification.fields();
+				String action = fields.getOrDefault("action", "");
+				String uuidText = fields.getOrDefault("uuid", "");
+				String name = fields.getOrDefault("target", "");
+				if (uuidText.isEmpty()) {
+					return;
+				}
+				java.util.UUID uuid;
+				try {
+					uuid = java.util.UUID.fromString(uuidText);
+				} catch (IllegalArgumentException e) {
+					return;
+				}
+				if ("mejtacrates.audit".equals(notification.channel()) && "crate.open".equals(action)) {
+					String crate = fields.getOrDefault("crate", "any");
+					service.onCrateOpened(uuid, name, crate, current);
+				} else if ("mejtamarket.audit".equals(notification.channel())
+						&& ("market.buy".equals(action) || "market.fill".equals(action))) {
+					String item = fields.getOrDefault("item", "any");
+					int space = item.indexOf(' ');
+					String itemId = space > 0 ? item.substring(0, space) : item;
+					service.onMarketSale(uuid, name, itemId, current);
+				}
+			});
+		}
 	}
 
 	private static void cancelSampler() {

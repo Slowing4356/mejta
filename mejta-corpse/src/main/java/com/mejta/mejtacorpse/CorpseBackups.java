@@ -29,20 +29,23 @@ import com.mejta.mejtacore.api.notify.Severity;
 import com.mejta.mejtacorpse.data.BackupStore;
 import com.mejta.mejtacorpse.data.CorpseRecord;
 import com.mejta.mejtacorpse.data.CorpseStore;
+import com.mejta.mejtacorpse.data.CorpseXp;
 import com.mejta.mejtacorpse.data.DeathBackup;
+import com.mejta.mejtacorpse.data.PendingRestore;
+import com.mejta.mejtacorpse.data.RestoreQueue;
 import com.mejta.mejtacorpse.util.ItemJson;
 
 /**
- * Death backups: a copy of each death's items, kept after the corpse is gone, so staff can give them back.
- * Server thread only.
+ * Death backups: a copy of each death's items and experience, kept after the corpse is gone, so staff can
+ * give them back. Server thread only.
  *
  * <p><b>Restoring without duplication.</b> A restore creates items, so it is guarded:
  * <ul>
  * <li>only holders of {@link CorpsePermissions#RESTORE}, and for their own deaths only with
  * {@link CorpsePermissions#RESTORE_SELF};</li>
  * <li>only once the corpse is gone (while it exists, its items are still in it);</li>
- * <li>each backup only once: it is marked restored on disk before any item is handed out, and if that
- * write fails nothing is handed out;</li>
+ * <li>each backup only once: it is marked restored on disk before any item is handed out (or queued for
+ * an offline owner), and if that write fails nothing is handed out;</li>
  * <li>only after a confirmation that shows what happened to the corpse, with a warning when the owner
  * already took items back from it;</li>
  * <li>every restore is audited, announced to staff and logged.</li>
@@ -58,6 +61,7 @@ public final class CorpseBackups {
 		NO_ITEMS,
 		NEEDS_CONFIRM,
 		SAVE_FAILED,
+		QUEUED,
 		RESTORED
 	}
 
@@ -66,11 +70,17 @@ public final class CorpseBackups {
 	private final ConfigHandle config;
 	private final BackupStore store;
 	private final CorpseStore corpses;
+	private final RestoreQueue queue;
 
 	public CorpseBackups(ConfigHandle config, BackupStore store, CorpseStore corpses) {
+		this(config, store, corpses, new RestoreQueue(corpses.raw()));
+	}
+
+	public CorpseBackups(ConfigHandle config, BackupStore store, CorpseStore corpses, RestoreQueue queue) {
 		this.config = config;
 		this.store = store;
 		this.corpses = corpses;
+		this.queue = queue;
 	}
 
 	public BackupStore store() {
@@ -108,15 +118,21 @@ public final class CorpseBackups {
 
 	// ---------------------------------------------------------------- restore
 
-	/**
-	 * Gives the items of the owner's backup {@code id} back to them. Without {@code confirm}, only shows what
-	 * would be restored and asks for confirmation. Every refusal is explained to {@code source}.
-	 */
+	/** Immediate restore to an online player (kept for tests and callers that already have the player). */
 	public Outcome restore(CommandSourceStack source, ServerPlayer owner, String id, boolean confirm) {
-		String name = owner.getGameProfile().name();
-		Optional<DeathBackup> found = store.find(owner.getUUID(), id);
+		return restore(source, owner.getUUID(), owner.getGameProfile().name(), id, confirm, owner);
+	}
+
+	/** Restores a backup by ID; queues it for the next join when the owner is offline (or dead). */
+	public Outcome restore(CommandSourceStack source, UUID ownerId, String ownerName, String id, boolean confirm) {
+		return restore(source, ownerId, ownerName, id, confirm, null);
+	}
+
+	private Outcome restore(CommandSourceStack source, UUID ownerId, String ownerName, String id, boolean confirm,
+			ServerPlayer knownPlayer) {
+		Optional<DeathBackup> found = store.find(ownerId, id);
 		if (found.isEmpty()) {
-			source.sendFailure(Component.literal(name + " has no death backup with ID " + id + ". See /corpse backups " + name + "."));
+			source.sendFailure(Component.literal(ownerName + " has no death backup with ID " + id + ". See /corpse backups " + ownerName + "."));
 			return Outcome.NOT_FOUND;
 		}
 		DeathBackup backup = found.get();
@@ -135,9 +151,9 @@ public final class CorpseBackups {
 			source.sendFailure(Component.literal("You may not restore your own deaths. Ask another staff member."));
 			return Outcome.NOT_ALLOWED;
 		}
-		if (owner.isRemoved() || owner.isDeadOrDying()) {
-			source.sendFailure(Component.literal(name + " must be online and alive to get their items back."));
-			return Outcome.OWNER_UNAVAILABLE;
+		if (queue.find(ownerId, backup.id()).isPresent()) {
+			source.sendFailure(Component.literal("Backup " + id + " is already queued for " + ownerName + "'s next join."));
+			return Outcome.ALREADY_RESTORED;
 		}
 		Map<Integer, ItemStack> stacks = new TreeMap<>();
 		int unreadable = 0;
@@ -149,14 +165,20 @@ public final class CorpseBackups {
 				unreadable++;
 			}
 		}
-		if (stacks.isEmpty()) {
+		if (stacks.isEmpty() && !backup.hasXp()) {
 			source.sendFailure(Component.literal("None of the items in backup " + id + " can be read any more (removed mods?)."));
 			return Outcome.NO_ITEMS;
 		}
 		int count = stacks.values().stream().mapToInt(ItemStack::getCount).sum();
+		ServerPlayer owner = knownPlayer != null ? knownPlayer : source.getServer().getPlayerList().getPlayer(ownerId);
+		boolean onlineNow = owner != null && !owner.isRemoved() && !owner.isDeadOrDying();
 		if (!confirm) {
-			askToConfirm(source, backup, name, stacks.size(), count, unreadable);
+			askToConfirm(source, backup, ownerName, stacks.size(), count, unreadable, onlineNow);
 			return Outcome.NEEDS_CONFIRM;
+		}
+
+		if (!onlineNow) {
+			return queueForOffline(source, backup, ownerName, stacks.size(), count);
 		}
 
 		// Marked restored on disk first: a crash after this loses the restore instead of allowing a second one.
@@ -165,49 +187,101 @@ public final class CorpseBackups {
 		try {
 			store.saveNow(marked);
 		} catch (IOException e) {
-			MejtaCorpse.log().error("Could not mark backup {} of {} as restored; nothing was given", id, name, e);
+			MejtaCorpse.log().error("Could not mark backup {} of {} as restored; nothing was given", id, ownerName, e);
 			source.sendFailure(Component.literal("The backup could not be saved, so nothing was given. Check the disk and the server log."));
 			return Outcome.SAVE_FAILED;
 		}
-		int dropped = give(owner, stacks);
+		int dropped = stacks.isEmpty() ? 0 : give(owner, stacks);
+		if (backup.hasXp()) {
+			CorpseXp.restore(owner, backup.xpLevel(), backup.xpProgress(), backup.xpTotal());
+		}
 		try {
 			CorpseManager.SAVE_PLAYER.save(owner);
 		} catch (RuntimeException e) {
-			MejtaCorpse.log().warn("Could not save {} after restoring backup {}; the game saves them later", name, id, e);
+			MejtaCorpse.log().warn("Could not save {} after restoring backup {}; the game saves them later", ownerName, id, e);
 		}
 
 		MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCorpse.ID, "corpse.restore")
 				.actor(MejtaCoreAPI.actor(source))
-				.target(backup.owner(), name)
+				.target(backup.owner(), ownerName)
 				.outcome(AuditOutcome.SUCCESS)
 				.detail("backup", id)
 				.detail("stacks", stacks.size())
 				.detail("items", count)
+				.detail("xp", backup.hasXp())
 				.detail("owner_took_back", backup.takenByOwner())
 				.detail("dropped_stacks", dropped)
 				.build());
 		MejtaCoreAPI.notifications().publish(Notification.builder(MejtaCorpse.ID, "mejtacorpse.restore")
 				.severity(Severity.INFO)
 				.title("Death backup restored")
-				.message(source.getTextName() + " restored " + count + " item(s) of " + name + "'s death backup " + id + ".")
+				.message(source.getTextName() + " restored " + count + " item(s) of " + ownerName + "'s death backup " + id + ".")
 				.field("backup", id)
-				.field("player", name)
+				.field("player", ownerName)
 				.field("staff", source.getTextName())
 				.inGameAudience(CorpsePermissions.RESTORE)
 				.build());
-		MejtaCorpse.log().info("{} restored backup {} of {}: {} stack(s), {} item(s)", source.getTextName(), id, name, stacks.size(), count);
-		source.sendSuccess(() -> Component.literal("Gave " + name + " back " + stacks.size() + " stack(s) from backup " + id
+		MejtaCorpse.log().info("{} restored backup {} of {}: {} stack(s), {} item(s)", source.getTextName(), id, ownerName, stacks.size(), count);
+		source.sendSuccess(() -> Component.literal("Gave " + ownerName + " back " + stacks.size() + " stack(s)"
+				+ (backup.hasXp() ? " and their experience" : "") + " from backup " + id
 				+ (dropped > 0 ? "; " + dropped + " did not fit and dropped at their feet" : "") + "."), false);
 		if (config.get(CorpseSettings.BACKUP_NOTIFY_OWNER) && self != owner) {
 			owner.sendSystemMessage(Component.literal("Staff gave you back the items of your death "
 					+ CorpseManager.minutes(System.currentTimeMillis() - backup.createdMillis()) + " ago"
+					+ (backup.hasXp() ? " and your experience" : "")
 					+ (dropped > 0 ? " (" + dropped + " stack(s) did not fit and lie at your feet)" : "") + ".").withStyle(ChatFormatting.GREEN));
 		}
 		return Outcome.RESTORED;
 	}
 
+	private Outcome queueForOffline(CommandSourceStack source, DeathBackup backup, String ownerName, int stacks, int count) {
+		PendingRestore pending = new PendingRestore(backup.id(), backup.owner(), ownerName, backup.createdMillis(), "backup",
+				backup.items(), backup.xpLevel(), backup.xpProgress(), backup.xpTotal(), false);
+		try {
+			queue.saveNow(pending);
+		} catch (IOException e) {
+			MejtaCorpse.log().error("Could not queue restore of backup {} for {}", backup.id(), ownerName, e);
+			source.sendFailure(Component.literal("The restore could not be saved, so nothing was queued. Check the disk and the server log."));
+			return Outcome.SAVE_FAILED;
+		}
+		DeathBackup marked = backup.withEvent(new DeathBackup.Event(System.currentTimeMillis(), DeathBackup.Kind.RESTORED,
+				source.getTextName(), count, "queued"));
+		try {
+			store.saveNow(marked);
+		} catch (IOException e) {
+			queue.delete(pending);
+			MejtaCorpse.log().error("Could not mark backup {} of {} as restored; nothing was queued", backup.id(), ownerName, e);
+			source.sendFailure(Component.literal("The backup could not be saved, so nothing was queued. Check the disk and the server log."));
+			return Outcome.SAVE_FAILED;
+		}
+		MejtaCoreAPI.audit().record(AuditEntry.builder(MejtaCorpse.ID, "corpse.restore")
+				.actor(MejtaCoreAPI.actor(source))
+				.target(backup.owner(), ownerName)
+				.outcome(AuditOutcome.SUCCESS)
+				.detail("backup", backup.id())
+				.detail("stacks", stacks)
+				.detail("items", count)
+				.detail("xp", backup.hasXp())
+				.detail("queued", true)
+				.detail("owner_took_back", backup.takenByOwner())
+				.build());
+		MejtaCoreAPI.notifications().publish(Notification.builder(MejtaCorpse.ID, "mejtacorpse.restore")
+				.severity(Severity.INFO)
+				.title("Death backup queued")
+				.message(source.getTextName() + " queued " + count + " item(s) of " + ownerName + "'s death backup " + backup.id()
+						+ " for their next join.")
+				.field("backup", backup.id())
+				.field("player", ownerName)
+				.field("staff", source.getTextName())
+				.inGameAudience(CorpsePermissions.RESTORE)
+				.build());
+		source.sendSuccess(() -> Component.literal(ownerName + " is offline; backup " + backup.id() + " (" + stacks + " stack(s)"
+				+ (backup.hasXp() ? " and experience" : "") + ") will be given at their next join."), false);
+		return Outcome.QUEUED;
+	}
+
 	/** Each stack into its old slot if that is empty, else anywhere; what does not fit drops. Returns the stacks dropped. */
-	private static int give(ServerPlayer owner, Map<Integer, ItemStack> stacks) {
+	static int give(ServerPlayer owner, Map<Integer, ItemStack> stacks) {
 		Inventory inventory = owner.getInventory();
 		int dropped = 0;
 		for (Map.Entry<Integer, ItemStack> e : stacks.entrySet()) {
@@ -225,11 +299,16 @@ public final class CorpseBackups {
 		return dropped;
 	}
 
-	private void askToConfirm(CommandSourceStack source, DeathBackup backup, String name, int stacks, int count, int unreadable) {
+	private void askToConfirm(CommandSourceStack source, DeathBackup backup, String name, int stacks, int count, int unreadable,
+			boolean onlineNow) {
 		source.sendSystemMessage(Component.literal("Restore " + name + "'s death backup #" + backup.id() + "?").withStyle(ChatFormatting.GOLD));
 		source.sendSystemMessage(Component.literal("Died " + CorpseManager.minutes(System.currentTimeMillis() - backup.createdMillis()) + " ago at "
-				+ CorpseManager.where(backup.dimension(), backup.x(), backup.y(), backup.z()) + ": " + stacks + " stack(s), " + count + " item(s).")
-				.withStyle(ChatFormatting.GRAY));
+				+ CorpseManager.where(backup.dimension(), backup.x(), backup.y(), backup.z()) + ": " + stacks + " stack(s), " + count + " item(s)"
+				+ (backup.hasXp() ? ", XP level " + backup.xpLevel() : "") + ".").withStyle(ChatFormatting.GRAY));
+		if (!onlineNow) {
+			source.sendSystemMessage(Component.literal(name + " is offline: the restore will be queued and given at their next join.")
+					.withStyle(ChatFormatting.YELLOW));
+		}
 		source.sendSystemMessage(Component.literal("Corpse: " + fate(backup)).withStyle(ChatFormatting.GRAY));
 		int took = backup.takenByOwner();
 		if (took > 0) {
@@ -267,8 +346,8 @@ public final class CorpseBackups {
 	MutableComponent describe(DeathBackup b, String ownerName) {
 		MutableComponent line = Component.literal("#" + b.id() + "  ").withStyle(ChatFormatting.GRAY)
 				.append(Component.literal(CorpseManager.minutes(System.currentTimeMillis() - b.createdMillis()) + " ago").withStyle(ChatFormatting.GOLD))
-				.append(Component.literal("  " + CorpseManager.where(b.dimension(), b.x(), b.y(), b.z()) + "  " + b.items().size() + " stack(s)  corpse "
-						+ fate(b)).withStyle(ChatFormatting.GRAY));
+				.append(Component.literal("  " + CorpseManager.where(b.dimension(), b.x(), b.y(), b.z()) + "  " + b.items().size() + " stack(s)"
+						+ (b.hasXp() ? " + XP" : "") + "  corpse " + fate(b)).withStyle(ChatFormatting.GRAY));
 		Optional<DeathBackup.Event> restored = b.restored();
 		if (restored.isPresent()) {
 			line.append(Component.literal("  restored by " + restored.get().actor()).withStyle(ChatFormatting.DARK_GRAY));
