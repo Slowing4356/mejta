@@ -60,9 +60,11 @@ class QuestV12FeaturesTest {
 		assertEquals("explorer", config.get(QuestSettings.REWARD_HARD_CRATE));
 		assertEquals("explorer", config.get(QuestSettings.STREAK_DAY3_CRATE));
 		assertEquals("mythic", config.get(QuestSettings.STREAK_DAY7_CRATE));
-		assertEquals("mythic", config.get(QuestSettings.COMMUNITY_REWARD_CRATE));
+		assertEquals("heroic", config.get(QuestSettings.COMMUNITY_REWARD_CRATE));
+		assertEquals(500, config.get(QuestSettings.COMMUNITY_MONEY_POOL));
 		assertEquals(5, config.get(QuestSettings.COMMUNITY_VOTE_MINUTES));
 		assertEquals(40, config.get(QuestSettings.COMMUNITY_EVENT_MINUTES));
+		assertEquals(25, config.get(QuestSettings.COMMUNITY_MIN_CONTRIBUTION_PERCENT));
 
 		QuestService service = new QuestService(
 				new QuestStore(new TestDataStore()),
@@ -110,7 +112,7 @@ class QuestV12FeaturesTest {
 
 	@Test
 	void configMigratesV1TierCratesToV2DefaultsWhilePreservingCustomOverrides(@TempDir Path tempDir) throws IOException {
-		assertEquals(2, QuestSettings.SPEC.version());
+		assertEquals(3, QuestSettings.SPEC.version());
 
 		Path defaultDir = tempDir.resolve("defaults");
 		Files.createDirectories(defaultDir);
@@ -130,8 +132,9 @@ class QuestV12FeaturesTest {
 		assertEquals("explorer", migratedDefaults.get(QuestSettings.REWARD_HARD_CRATE));
 		assertEquals("explorer", migratedDefaults.get(QuestSettings.STREAK_DAY3_CRATE));
 		assertEquals("mythic", migratedDefaults.get(QuestSettings.STREAK_DAY7_CRATE));
-		assertEquals("mythic", migratedDefaults.get(QuestSettings.COMMUNITY_REWARD_CRATE));
-		assertTrue(Files.readString(defaultDir.resolve(MejtaQuests.ID + ".json")).contains("\"config_version\": 2"));
+		assertEquals("heroic", migratedDefaults.get(QuestSettings.COMMUNITY_REWARD_CRATE));
+		assertEquals(500, migratedDefaults.get(QuestSettings.COMMUNITY_MONEY_POOL));
+		assertTrue(Files.readString(defaultDir.resolve(MejtaQuests.ID + ".json")).contains("\"config_version\": 3"));
 
 		Path customDir = tempDir.resolve("custom");
 		Files.createDirectories(customDir);
@@ -140,12 +143,16 @@ class QuestV12FeaturesTest {
 		v1Custom.addProperty("reward.easy_crate", "custom_easy");
 		v1Custom.addProperty("reward.medium_crate", "heroic");
 		v1Custom.addProperty("reward.hard_crate", "custom_hard");
+		v1Custom.addProperty("community.reward_crate", "explorer");
+		v1Custom.addProperty("community.money_pool", 250);
 		Files.writeString(customDir.resolve(MejtaQuests.ID + ".json"), v1Custom.toString());
 
 		ConfigHandle migratedCustom = new ConfigManager(customDir).open(MejtaQuests.ID, QuestSettings.SPEC);
 		assertEquals("custom_easy", migratedCustom.get(QuestSettings.REWARD_EASY_CRATE));
 		assertEquals("adventurer", migratedCustom.get(QuestSettings.REWARD_MEDIUM_CRATE));
 		assertEquals("custom_hard", migratedCustom.get(QuestSettings.REWARD_HARD_CRATE));
+		assertEquals("explorer", migratedCustom.get(QuestSettings.COMMUNITY_REWARD_CRATE));
+		assertEquals(250, migratedCustom.get(QuestSettings.COMMUNITY_MONEY_POOL));
 	}
 
 	@Test
@@ -328,41 +335,101 @@ class QuestV12FeaturesTest {
 		assertTrue(publishedNotifications.isEmpty());
 		assertFalse(community.currentGoal().completed());
 
-		// Recover disk -> completion succeeds, persists via writeNow, gives keys to top 3 and splits the pool.
+		// Recover disk -> completion succeeds, persists via writeNow; only >=25% contributors are eligible.
 		dataStore.failWriteNow.set(false);
 		int writesBefore = dataStore.writeNowCount.get();
 		assertTrue(community.recordProgress(p4, "P4", active.type(), targetId, a4, null));
 		assertEquals(writesBefore + 1, dataStore.writeNowCount.get());
 		assertTrue(community.currentGoal().completed());
 		assertEquals(target, community.currentGoal().progress());
-		assertEquals(3, crateAwards.size());
+		assertEquals(2, crateAwards.size(), "P3 (10%) and P4 (5%) are below the 25% minimum: " + crateAwards);
 		assertTrue(crateAwards.stream().allMatch(s -> s.endsWith(":mythic")));
-		assertTrue(crateAwards.contains("P1:mythic") && crateAwards.contains("P2:mythic") && crateAwards.contains("P3:mythic"));
-		assertEquals(4, moneyAwards.size());
+		assertTrue(crateAwards.contains("P1:mythic") && crateAwards.contains("P2:mythic"));
+		assertFalse(crateAwards.stream().anyMatch(s -> s.startsWith("P3:") || s.startsWith("P4:")));
+		assertEquals(2, moneyAwards.size(), "ineligible contributors get no coins: " + moneyAwards);
 		long totalMoney = moneyAwards.stream().mapToLong(s -> Long.parseLong(s.substring(s.indexOf(':') + 1))).sum();
 		assertEquals(900, totalMoney);
 		long m1 = moneyOf(moneyAwards, "P1");
 		long m2 = moneyOf(moneyAwards, "P2");
-		long m3 = moneyOf(moneyAwards, "P3");
-		long m4 = moneyOf(moneyAwards, "P4");
-		assertTrue(m1 > m2 && m2 > m3 && m3 > m4, "weighted shares: " + moneyAwards);
+		assertEquals(-1, moneyOf(moneyAwards, "P3"));
+		assertEquals(-1, moneyOf(moneyAwards, "P4"));
+		assertTrue(m1 > m2 && m2 > 0, "weighted shares: " + moneyAwards);
 		assertEquals(1, publishedNotifications.size());
 		assertEquals("mejtaquests.community", publishedNotifications.getFirst().channel());
 
 		// Subsequent progress and a restarted service must not pay twice.
 		assertFalse(community.recordProgress(p1, "P1", active.type(), targetId, 5, null));
-		assertEquals(3, crateAwards.size());
+		assertEquals(2, crateAwards.size());
 		CommunityGoalService reloaded = new CommunityGoalService(dataStore, config, LoggerFactory.getLogger("test"), clock, sink,
 				publishedNotifications::add, bars);
 		assertTrue(reloaded.currentGoal().completed());
 		assertFalse(reloaded.recordProgress(p1, "P1", active.type(), targetId, 5, null));
-		assertEquals(3, crateAwards.size());
+		assertEquals(2, crateAwards.size());
 
 		// After the cooldown a fresh vote starts.
 		nowRef.set(nowRef.get().plusSeconds(15 * 60 + 1));
 		reloaded.tick(null);
 		assertEquals(CommunityGoalService.Phase.VOTING, reloaded.currentGoal().phase());
 		assertEquals(5, reloaded.currentGoal().options().size());
+	}
+
+	@Test
+	void communityVotePicksTheMostVotedEventAndAdminCanRestart() {
+		TestDataStore dataStore = new TestDataStore();
+		TestConfig config = new TestConfig(QuestSettings.SPEC);
+		config.set(QuestSettings.COMMUNITY_ENABLED, true);
+		AtomicReference<Instant> nowRef = new AtomicReference<>(Instant.parse("2026-12-18T12:00:00Z"));
+		Clock clock = fixedMutableClock(nowRef);
+		CommunityGoalService.BossBarBridge bars = new CommunityGoalService.BossBarBridge() {
+			@Override
+			public void show(MinecraftServer server, String id, Component title, float progress, BossEvent.BossBarColor color) {
+			}
+
+			@Override
+			public void remove(String id) {
+			}
+		};
+		CommunityGoalService community = new CommunityGoalService(dataStore, config, LoggerFactory.getLogger("test"), clock,
+				new CommunityGoalService.RewardSink() {
+					@Override
+					public void giveCrate(MinecraftServer server, String playerName, String crateId, String commandPattern) {
+					}
+
+					@Override
+					public void giveMoney(MinecraftServer server, UUID playerId, String playerName, long wholeCoins, String reason) {
+					}
+				}, n -> {}, bars);
+
+		community.tick(null);
+		CommunityGoalService.GoalState voting = community.currentGoal();
+		assertEquals(CommunityGoalService.Phase.VOTING, voting.phase());
+		assertEquals(5, voting.options().size());
+
+		UUID a = UUID.randomUUID();
+		UUID b = UUID.randomUUID();
+		UUID c = UUID.randomUUID();
+		UUID d = UUID.randomUUID();
+		assertTrue(community.vote(a, 1));
+		assertTrue(community.vote(d, 1));
+		assertTrue(community.vote(b, 3));
+		assertTrue(community.vote(c, 3));
+		assertTrue(community.vote(a, 3), "a player may change their vote while voting is open");
+		assertEquals(2, community.currentGoal().votes().get(a), "stored zero-based: option 3 -> 2");
+		nowRef.set(nowRef.get().plusSeconds(5 * 60));
+		community.tick(null);
+		CommunityGoalService.GoalState active = community.currentGoal();
+		assertEquals(CommunityGoalService.Phase.ACTIVE, active.phase());
+		assertEquals(voting.options().get(2), active.eventId(), "the most-voted option (option 3) must be chosen");
+		assertEquals(CommunityGoalService.templateById(active.eventId()).type(), active.type());
+
+		community.restart(null);
+		CommunityGoalService.GoalState restarted = community.currentGoal();
+		assertEquals(CommunityGoalService.Phase.VOTING, restarted.phase());
+		assertEquals(5, restarted.options().size());
+		assertTrue(restarted.votes().isEmpty());
+		assertEquals(0, restarted.progress());
+		assertEquals(0, restarted.contributors().size());
+		assertEquals(nowRef.get().toEpochMilli() + 5 * 60_000L, restarted.voteEndMillis());
 	}
 
 	@Test

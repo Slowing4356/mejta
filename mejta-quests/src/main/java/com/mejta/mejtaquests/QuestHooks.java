@@ -3,8 +3,11 @@ package com.mejta.mejtaquests;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityCombatEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -45,6 +48,32 @@ public final class QuestHooks {
 					service.onMobKilled(sp, entityId);
 				}
 			}
+		});
+
+		ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, sender, params) -> {
+			QuestService service = MejtaQuests.serviceOrNull();
+			if (service == null) {
+				return true;
+			}
+			CommunityGoalService community = service.communityGoal();
+			if (!community.isEnabled()) {
+				return true;
+			}
+			var state = community.currentGoal();
+			if (state.phase() != CommunityGoalService.Phase.VOTING) {
+				return true;
+			}
+			Integer option = CommunityGoalService.parseVoteChoice(message.signedContent(), state.options().size());
+			if (option == null || !MejtaCoreAPI.hasPermission(sender, QuestPermissions.USE)) {
+				return true;
+			}
+			if (!community.vote(sender.getUUID(), option)) {
+				return true;
+			}
+			CommunityGoalService.EventTemplate template = CommunityGoalService.templateById(state.options().get(option - 1));
+			sender.sendSystemMessage(Component.literal("[Community Event] Vote counted" + (template != null ? " for " + template.title() : "")
+					+ ".").withStyle(ChatFormatting.GREEN));
+			return false;
 		});
 
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {

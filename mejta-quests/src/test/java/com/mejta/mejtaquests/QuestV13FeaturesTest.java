@@ -127,6 +127,35 @@ class QuestV13FeaturesTest {
 		assertEquals(61L, shares.get(a), "largest remainder goes to the closest fraction");
 		assertEquals(30L, shares.get(b));
 		assertEquals(10L, shares.get(c));
+
+		// 25% minimum: only contributors at or above a quarter of the total work are eligible.
+		Map<UUID, CommunityGoalService.Contribution> mixed = new LinkedHashMap<>();
+		mixed.put(a, new CommunityGoalService.Contribution("A", 60));
+		mixed.put(b, new CommunityGoalService.Contribution("B", 25));
+		mixed.put(c, new CommunityGoalService.Contribution("C", 15));
+		Map<UUID, CommunityGoalService.Contribution> eligible = CommunityGoalService.eligibleContributors(mixed, 25);
+		assertTrue(eligible.containsKey(a) && eligible.containsKey(b));
+		assertFalse(eligible.containsKey(c), "15% is below the 25% minimum");
+		Map<UUID, CommunityGoalService.Contribution> allSmall = new LinkedHashMap<>();
+		for (int i = 0; i < 5; i++) {
+			allSmall.put(UUID.randomUUID(), new CommunityGoalService.Contribution("P" + i, 20));
+		}
+		assertTrue(CommunityGoalService.eligibleContributors(allSmall, 25).isEmpty(),
+				"nobody reaches 25% when five players split evenly");
+	}
+
+	@Test
+	void plainChatVoteParsingAcceptsNumbersAndCommonPrefixes() {
+		assertEquals(1, CommunityGoalService.parseVoteChoice("1", 5));
+		assertEquals(5, CommunityGoalService.parseVoteChoice(" 5 ", 5));
+		assertEquals(3, CommunityGoalService.parseVoteChoice("vote 3", 5));
+		assertEquals(2, CommunityGoalService.parseVoteChoice("V 2", 5));
+		assertEquals(4, CommunityGoalService.parseVoteChoice("!4", 5));
+		assertEquals(4, CommunityGoalService.parseVoteChoice("#4", 5));
+		assertEquals(null, CommunityGoalService.parseVoteChoice("hello", 5));
+		assertEquals(null, CommunityGoalService.parseVoteChoice("6", 5));
+		assertEquals(null, CommunityGoalService.parseVoteChoice("0", 5));
+		assertEquals(null, CommunityGoalService.parseVoteChoice("", 5));
 	}
 
 	private static final class TestStore implements DataStore {

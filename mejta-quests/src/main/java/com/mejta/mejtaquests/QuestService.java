@@ -807,7 +807,7 @@ public final class QuestService {
 						.append(Component.literal("You have " + ready + " completed quest reward" + (ready == 1 ? "" : "s")
 								+ " ready to claim! Run /quests.").withStyle(ChatFormatting.GREEN)));
 			}
-			communityGoal.sendStatus(player);
+			communityGoal.onPlayerJoin(player);
 		}
 	}
 

@@ -312,8 +312,10 @@ public final class QuestMenus {
 			lore.add(Component.literal(goal.title()).withStyle(ChatFormatting.YELLOW));
 			lore.add(progressBar(goal.progress(), goal.targetAmount()));
 			lore.add(MenuIcons.line("Ends in " + CommunityGoalService.formatTime(goal.eventEndMillis() - community.nowMillis())));
+			int minPercent = Math.max(0, Math.min(100, service.config().get(QuestSettings.COMMUNITY_MIN_CONTRIBUTION_PERCENT)));
 			lore.add(Component.literal("Reward: ").withStyle(ChatFormatting.GRAY)
-					.append(Component.literal("Top 3: 1x " + crateName + " Key + shared coin pool").withStyle(ChatFormatting.AQUA)));
+					.append(Component.literal("Top 3 eligible: 1x " + crateName + " Key + shared coin pool (min " + minPercent + "%)")
+							.withStyle(ChatFormatting.AQUA)));
 			lore.add(MenuIcons.line(goal.contributors().size() + " contributor(s) so far"));
 			return MenuIcons.of(Items.BEACON, Component.literal("Community Event Active").withStyle(ChatFormatting.AQUA), lore);
 		}

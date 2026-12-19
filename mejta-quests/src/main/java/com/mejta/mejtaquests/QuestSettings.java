@@ -68,23 +68,26 @@ public final class QuestSettings {
 			.describedAs("Minutes a chosen community event stays active before expiring");
 	public static final Setting<Integer> COMMUNITY_COOLDOWN_MINUTES = Setting.integer("community.cooldown_minutes", 15, 0, 1440)
 			.describedAs("Minutes after an event ends before the next vote begins");
-	public static final Setting<Integer> COMMUNITY_MONEY_POOL = Setting.integer("community.money_pool", 1000, 0, 100_000_000)
+	public static final Setting<Integer> COMMUNITY_MONEY_POOL = Setting.integer("community.money_pool", 500, 0, 100_000_000)
 			.describedAs("Whole coins shared by contributors in proportion to their work when a community event completes (0 = off)");
+	public static final Setting<Integer> COMMUNITY_MIN_CONTRIBUTION_PERCENT = Setting.integer("community.min_contribution_percent", 25, 0, 100)
+			.describedAs("Minimum share of the community event's total work (%) a player must contribute to receive keys or coins");
 
 	public static final Setting<String> COMMUNITY_REWARD_COMMAND = Setting.string("community.reward_command", "crates give {player} {crate} 1")
 			.describedAs("Console command run for each of the top 3 contributors on community event completion ({player}, {crate} = community.reward_crate)");
 
-	public static final Setting<String> COMMUNITY_REWARD_CRATE = Setting.string("community.reward_crate", "mythic")
-			.describedAs("Crate ID given to the top 3 contributors of a completed community event");
+	public static final Setting<String> COMMUNITY_REWARD_CRATE = Setting.string("community.reward_crate", "heroic")
+			.describedAs("Crate ID given to the top 3 eligible contributors of a completed community event");
 
-	public static final ConfigSpec SPEC = ConfigSpec.builder(2)
+	public static final ConfigSpec SPEC = ConfigSpec.builder(3)
 			.add(
 					ENABLED, DAILY_COUNT, WEEKLY_COUNT, NOTIFY_COMPLETION, AUDIT_CLAIMS,
 					REWARD_EASY_CRATE, REWARD_MEDIUM_CRATE, REWARD_HARD_CRATE,
 					REWARD_COIN_BONUS_EASY, REWARD_COIN_BONUS_MEDIUM, REWARD_COIN_BONUS_HARD,
 					STREAK_DAY3_CRATE, STREAK_DAY7_CRATE,
 					COMMUNITY_ENABLED, COMMUNITY_BOSSBAR, COMMUNITY_VOTE_MINUTES, COMMUNITY_EVENT_MINUTES,
-					COMMUNITY_COOLDOWN_MINUTES, COMMUNITY_MONEY_POOL, COMMUNITY_REWARD_COMMAND, COMMUNITY_REWARD_CRATE)
+					COMMUNITY_COOLDOWN_MINUTES, COMMUNITY_MONEY_POOL, COMMUNITY_MIN_CONTRIBUTION_PERCENT,
+					COMMUNITY_REWARD_COMMAND, COMMUNITY_REWARD_CRATE)
 			.rawSection(QUESTS_SECTION, QuestDefaults::defaultPoolJson)
 			.migration(1, data -> {
 				if (data.get("reward.easy_crate").filter("explorer"::equals).isPresent()) {
@@ -95,6 +98,14 @@ public final class QuestSettings {
 				}
 				if (data.get("reward.hard_crate").filter("mythic"::equals).isPresent()) {
 					data.set("reward.hard_crate", "explorer");
+				}
+			})
+			.migration(2, data -> {
+				if (data.get("community.money_pool").filter(v -> v instanceof Number n && n.longValue() == 1000L).isPresent()) {
+					data.set("community.money_pool", 500);
+				}
+				if (data.get("community.reward_crate").filter("mythic"::equals).isPresent()) {
+					data.set("community.reward_crate", "heroic");
 				}
 			})
 			.build();

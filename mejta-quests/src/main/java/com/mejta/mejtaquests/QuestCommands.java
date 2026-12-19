@@ -238,6 +238,18 @@ public final class QuestCommands {
 		return 1;
 	}
 
+	private static int restartEvent(CommandContext<CommandSourceStack> c) {
+		CommunityGoalService community = MejtaQuests.service().communityGoal();
+		if (!community.isEnabled()) {
+			c.getSource().sendFailure(Component.literal("Community events are disabled."));
+			return 0;
+		}
+		community.restart(c.getSource().getServer());
+		c.getSource().sendSuccess(() -> Component.literal("Community event restarted: a new 5-minute vote is open.")
+				.withStyle(ChatFormatting.GREEN), true);
+		return 1;
+	}
+
 	private static CompletableFuture<Suggestions> suggestRerollableDaily(
 			CommandContext<CommandSourceStack> c, SuggestionsBuilder builder) {
 		ServerPlayer player = c.getSource().getPlayer();
@@ -256,6 +268,8 @@ public final class QuestCommands {
 	private static ArgumentBuilder<CommandSourceStack, ?> admin() {
 		return Commands.literal("admin")
 				.requires(MejtaCoreAPI.requires(QuestPermissions.ADMIN))
+				.then(Commands.literal("event")
+						.then(Commands.literal("restart").executes(QuestCommands::restartEvent)))
 				.then(Commands.literal("reset")
 						.then(Commands.argument("player", GameProfileArgument.gameProfile())
 								.executes(QuestCommands::resetPlayer)))

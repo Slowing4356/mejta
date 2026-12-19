@@ -56,6 +56,7 @@ public final class CommunityGoalService {
 	public static final String NOTIFY_CHANNEL = "mejtaquests.community";
 	public static final int VOTE_OPTIONS = 5;
 	public static final int TOP_KEY_WINNERS = 3;
+	public static final int DEFAULT_MIN_CONTRIBUTION_PERCENT = 25;
 	private static final long MINUTE = 60_000L;
 
 	public enum Phase {
@@ -481,7 +482,10 @@ public final class CommunityGoalService {
 		if (state.phase() == Phase.IDLE || (state.phase() != Phase.VOTING && state.phase() != Phase.ACTIVE
 				&& now >= state.nextVoteMillis())) {
 			if (state.phase() == Phase.IDLE || now >= state.nextVoteMillis()) {
-				startVoting(server, now);
+				// Do not burn the vote window while nobody is online; start when a player joins.
+				if (server == null || !server.getPlayerList().getPlayers().isEmpty()) {
+					startVoting(server, now);
+				}
 			}
 		} else if (state.phase() == Phase.VOTING && now >= state.voteEndMillis()) {
 			finishVote(server, now);
@@ -531,10 +535,17 @@ public final class CommunityGoalService {
 		persist(next);
 		visitedBiomes.clear();
 		trackedBiomeRound = next.roundId();
+		int winningVotes = counts[best];
+		int totalVotes = 0;
+		for (int count : counts) {
+			totalVotes += count;
+		}
 		if (server != null) {
+			String voteText = totalVotes == 0 ? "No votes were cast"
+					: "Won the vote with " + winningVotes + "/" + totalVotes + " vote" + (totalVotes == 1 ? "" : "s");
 			server.getPlayerList().broadcastSystemMessage(Component.literal("[Community Event] ").withStyle(ChatFormatting.GOLD)
 					.append(Component.literal(template.title()).withStyle(ChatFormatting.AQUA))
-					.append(Component.literal(" started! " + template.instructions() + " Ends in "
+					.append(Component.literal(" started! (" + voteText + ") " + template.instructions() + " Ends in "
 							+ config.get(QuestSettings.COMMUNITY_EVENT_MINUTES) + " minutes.").withStyle(ChatFormatting.GRAY)), false);
 		}
 		syncBossBar(server);
@@ -574,6 +585,58 @@ public final class CommunityGoalService {
 		votes.put(player, option - 1);
 		persist(state.withVotes(votes));
 		return true;
+	}
+
+	/**
+	 * Parses a plain chat vote message such as {@code 1}, {@code vote 1}, {@code v 1} or {@code !1}.
+	 * @return the 1-based option, or {@code null} when the message is not a vote
+	 */
+	public static Integer parseVoteChoice(String text, int optionCount) {
+		if (text == null || optionCount <= 0) {
+			return null;
+		}
+		String clean = text.trim().toLowerCase(Locale.ROOT);
+		while (clean.startsWith("!")) {
+			clean = clean.substring(1).trim();
+		}
+		if (clean.startsWith("#")) {
+			clean = clean.substring(1).trim();
+		}
+		if (clean.startsWith("vote ")) {
+			clean = clean.substring(5).trim();
+		} else if (clean.startsWith("v ")) {
+			clean = clean.substring(2).trim();
+		}
+		if (clean.isEmpty() || clean.length() > 6 || !clean.chars().allMatch(Character::isDigit)) {
+			return null;
+		}
+		try {
+			int choice = Integer.parseInt(clean);
+			return choice >= 1 && choice <= optionCount ? choice : null;
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Abandons the current vote/event and immediately opens a fresh 5-minute vote with new options.
+	 * Used by {@code /quests admin event restart}.
+	 */
+	public synchronized void restart(MinecraftServer server) {
+		if (!isEnabled()) {
+			return;
+		}
+		visitedBiomes.clear();
+		startVoting(server, nowMillis());
+		syncBossBar(server);
+	}
+
+	/** Called when a player joins: opens a vote if one is due while players are online, then shows the status. */
+	public synchronized void onPlayerJoin(ServerPlayer player) {
+		if (player != null && player.level() != null) {
+			tick(player.level().getServer());
+		}
+		sendStatus(player);
 	}
 
 	public List<EventTemplate> voteOptions() {
@@ -691,7 +754,7 @@ public final class CommunityGoalService {
 
 	public String configuredCrate() {
 		String crate = config.get(QuestSettings.COMMUNITY_REWARD_CRATE);
-		return crate == null || crate.isBlank() ? "mythic" : crate.trim().toLowerCase(Locale.ROOT);
+		return crate == null || crate.isBlank() ? "heroic" : crate.trim().toLowerCase(Locale.ROOT);
 	}
 
 	public void syncBossBar(MinecraftServer server) {
@@ -753,24 +816,62 @@ public final class CommunityGoalService {
 		tick(server);
 	}
 
+	private int minContributionPercent() {
+		int value = config.get(QuestSettings.COMMUNITY_MIN_CONTRIBUTION_PERCENT);
+		return Math.max(0, Math.min(100, value));
+	}
+
+	/** Whether a contributor reached the minimum share of the total work needed for rewards. */
+	public static boolean meetsMinimum(Contribution contribution, long totalWork, int minPercent) {
+		if (contribution == null || contribution.amount() <= 0 || totalWork <= 0) {
+			return false;
+		}
+		if (minPercent <= 0) {
+			return true;
+		}
+		return (double) contribution.amount() * 100.0 >= (double) totalWork * minPercent;
+	}
+
+	/** Contributors eligible for keys and coins: anyone at or above {@code minPercent} of the total work. */
+	public static Map<UUID, Contribution> eligibleContributors(Map<UUID, Contribution> contributors, int minPercent) {
+		Map<UUID, Contribution> out = new LinkedHashMap<>();
+		if (contributors == null || contributors.isEmpty()) {
+			return out;
+		}
+		long totalWork = 0;
+		for (Contribution c : contributors.values()) {
+			totalWork += Math.max(0, c.amount());
+		}
+		if (totalWork <= 0) {
+			return out;
+		}
+		for (Map.Entry<UUID, Contribution> e : contributors.entrySet()) {
+			if (meetsMinimum(e.getValue(), totalWork, minPercent)) {
+				out.put(e.getKey(), e.getValue());
+			}
+		}
+		return out;
+	}
+
 	private void triggerCompletionRewards(GoalState completedGoal, MinecraftServer server) {
 		String crateId = configuredCrate();
-		List<Map.Entry<UUID, Contribution>> ranked = new ArrayList<>(completedGoal.contributors().entrySet());
+		int minPercent = minContributionPercent();
+		Map<UUID, Contribution> eligible = eligibleContributors(completedGoal.contributors(), minPercent);
+		List<Map.Entry<UUID, Contribution>> ranked = new ArrayList<>(eligible.entrySet());
 		ranked.sort(Comparator.<Map.Entry<UUID, Contribution>>comparingLong(e -> e.getValue().amount()).reversed()
 				.thenComparing(e -> e.getValue().name()));
 		int top = Math.min(TOP_KEY_WINNERS, ranked.size());
 		for (int i = 0; i < top; i++) {
 			Contribution c = ranked.get(i).getValue();
-			if (c.amount() <= 0) {
-				continue;
+			if (c.amount() > 0) {
+				rewardSink.giveCrate(server, c.name(), crateId, formattedRewardCommand(c.name()));
 			}
-			rewardSink.giveCrate(server, c.name(), crateId, formattedRewardCommand(c.name()));
 		}
 		long pool = Math.max(0, config.get(QuestSettings.COMMUNITY_MONEY_POOL));
-		if (pool > 0 && !completedGoal.contributors().isEmpty()) {
-			Map<UUID, Long> shares = splitPool(completedGoal.contributors(), pool);
+		if (pool > 0 && !eligible.isEmpty()) {
+			Map<UUID, Long> shares = splitPool(eligible, pool);
 			for (Map.Entry<UUID, Long> e : shares.entrySet()) {
-				Contribution c = completedGoal.contributors().get(e.getKey());
+				Contribution c = eligible.get(e.getKey());
 				if (c != null && e.getValue() > 0) {
 					rewardSink.giveMoney(server, e.getKey(), c.name(), e.getValue(), "community event: " + completedGoal.eventId());
 				}
@@ -783,8 +884,11 @@ public final class CommunityGoalService {
 			}
 			winners.append(ranked.get(i).getValue().name()).append(" (").append(ranked.get(i).getValue().amount()).append(')');
 		}
-		String message = "Community event completed: " + completedGoal.title() + "! Top contributors: " + winners
-				+ (pool > 0 ? "; coin pool " + pool + " split by contribution." : ".");
+		int ineligible = completedGoal.contributors().size() - eligible.size();
+		String message = "Community event completed: " + completedGoal.title() + "! Top contributors: "
+				+ (winners.isEmpty() ? "none (nobody reached the " + minPercent + "% minimum)" : winners)
+				+ (pool > 0 && !eligible.isEmpty() ? "; coin pool " + pool + " split by contribution among eligible players." : ".")
+				+ (ineligible > 0 ? " " + ineligible + " contributor(s) below " + minPercent + "% got no reward." : "");
 		broadcast(server, Component.literal("[Community Event] ").withStyle(ChatFormatting.GOLD)
 				.append(Component.literal(message).withStyle(ChatFormatting.GREEN)));
 		notificationPublisher.accept(Notification.builder(MejtaQuests.ID, NOTIFY_CHANNEL)
@@ -795,6 +899,7 @@ public final class CommunityGoalService {
 				.field("event", completedGoal.title())
 				.field("reward", crateId)
 				.field("contributors", completedGoal.contributors().size())
+				.field("eligible", eligible.size())
 				.build());
 	}
 
@@ -837,21 +942,24 @@ public final class CommunityGoalService {
 		}
 		server.getPlayerList().broadcastSystemMessage(Component.literal("[Community Event] ").withStyle(ChatFormatting.GOLD)
 				.append(Component.literal("Vote for the next community event ("
-						+ config.get(QuestSettings.COMMUNITY_VOTE_MINUTES) + " minutes)! Click an option or use /quests vote <number>:")
+						+ config.get(QuestSettings.COMMUNITY_VOTE_MINUTES)
+						+ " minutes)! Type the number (1-5) in chat, click an option, or use /quests vote <number>:")
 						.withStyle(ChatFormatting.GREEN)), false);
 		for (int i = 0; i < state.options().size(); i++) {
 			EventTemplate t = templateById(state.options().get(i));
-			if (t == null) {
-				continue;
+			if (t != null) {
+				server.getPlayerList().broadcastSystemMessage(voteOptionLine(i, t), false);
 			}
-			String command = "/quests vote " + (i + 1);
-			MutableComponent line = Component.literal("[" + (i + 1) + "] ").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-					.withClickEvent(new ClickEvent.RunCommand(command))
-					.withHoverEvent(new HoverEvent.ShowText(Component.literal("Vote for " + t.title()))))
-					.append(Component.literal(t.title()).withStyle(ChatFormatting.AQUA))
-					.append(Component.literal(" — " + t.instructions()).withStyle(ChatFormatting.GRAY));
-			server.getPlayerList().broadcastSystemMessage(line, false);
 		}
+	}
+
+	private MutableComponent voteOptionLine(int index, EventTemplate template) {
+		String command = "/quests vote " + (index + 1);
+		return Component.literal("[" + (index + 1) + "] ").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+				.withClickEvent(new ClickEvent.RunCommand(command))
+				.withHoverEvent(new HoverEvent.ShowText(Component.literal("Vote for " + template.title()))))
+				.append(Component.literal(template.title()).withStyle(ChatFormatting.AQUA))
+				.append(Component.literal(" — " + template.instructions()).withStyle(ChatFormatting.GRAY));
 	}
 
 	private void broadcast(MinecraftServer server, Component message) {
@@ -875,7 +983,13 @@ public final class CommunityGoalService {
 		GoalState state = currentGoal();
 		if (state.phase() == Phase.VOTING) {
 			player.sendSystemMessage(Component.literal("[Community Event] Voting is open for " + formatTime(state.voteEndMillis() - nowMillis())
-					+ ": use /quests vote <1-" + state.options().size() + ">.").withStyle(ChatFormatting.AQUA));
+					+ ": type 1-" + state.options().size() + " in chat or click an option.").withStyle(ChatFormatting.AQUA));
+			for (int i = 0; i < state.options().size(); i++) {
+				EventTemplate t = templateById(state.options().get(i));
+				if (t != null) {
+					player.sendSystemMessage(voteOptionLine(i, t));
+				}
+			}
 		} else if (state.phase() == Phase.ACTIVE) {
 			player.sendSystemMessage(Component.literal("[Community Event] " + state.title() + " [" + state.progress() + "/" + state.targetAmount()
 					+ "], ends in " + formatTime(state.eventEndMillis() - nowMillis()) + ".").withStyle(ChatFormatting.AQUA));
